@@ -1,0 +1,124 @@
+import React, { useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useAuth } from './AuthProvider'
+import { api } from '../api/client'
+
+function Shell({ title, sub, children }) {
+  return (
+    <div className="auth-wrap">
+      <div className="auth-card">
+        <Link to="/" className="auth-logo"><img src="/favicon.svg" alt="" width="44" height="44" /><b>Shughuli</b></Link>
+        <h1 className="h1">{title}</h1>
+        {sub && <p className="muted">{sub}</p>}
+        {children}
+      </div>
+    </div>
+  )
+}
+const Field = ({ label, error, ...p }) => (
+  <label className="field"><span>{label}</span><input {...p} />{error && <small className="err">{error}</small>}</label>
+)
+
+export function Login() {
+  const { login, otpLogin } = useAuth()
+  const [sp] = useSearchParams()
+  const nav = useNavigate()
+  const next = sp.get('next') || '/'
+  const [mode, setMode] = useState('password')
+  const [f, setF] = useState({ phone: '', password: '', code: '' })
+  const [sent, setSent] = useState(null)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
+
+  const run = async (fn) => { setErr(''); setBusy(true); try { await fn() } catch (e) { setErr(e.message) } finally { setBusy(false) } }
+  const submit = (e) => { e.preventDefault(); run(async () => {
+    if (mode === 'password') { await login(f.phone, f.password); nav(next, { replace: true }) }
+    else if (!sent) { const r = await api.post('/auth/otp/request', { phone: f.phone, purpose: 'login' }); setSent(r) }
+    else { await otpLogin(f.phone, f.code); nav(next, { replace: true }) }
+  }) }
+
+  return (
+    <Shell title="Karibu back 👋" sub="Sign in with your phone number.">
+      <form onSubmit={submit} className="stack">
+        <Field label="Phone number" inputMode="tel" autoComplete="tel" placeholder="07XX XXX XXX" value={f.phone} onChange={set('phone')} required />
+        {mode === 'password' && <Field label="Password" type="password" autoComplete="current-password" value={f.password} onChange={set('password')} required />}
+        {mode === 'otp' && sent && <Field label="6-digit code (SMS)" inputMode="numeric" maxLength={6} value={f.code} onChange={set('code')} required />}
+        {sent?.devCode && <div className="pill-note">Dev mode code: <b>{sent.devCode}</b></div>}
+        {err && <div className="err-box">{err}</div>}
+        <button className="btn full" disabled={busy}>{busy ? 'Please wait…' : mode === 'otp' && !sent ? 'Send me a code' : 'Sign in'}</button>
+      </form>
+      <div className="row between small" style={{ marginTop: 12 }}>
+        <button className="linkbtn" onClick={() => { setMode(mode === 'password' ? 'otp' : 'password'); setSent(null) }}>{mode === 'password' ? 'Use SMS code instead' : 'Use password instead'}</button>
+        <Link to="/forgot">Forgot password?</Link>
+      </div>
+      <p className="center small muted" style={{ marginTop: 18 }}>New here? <Link to={`/register?next=${encodeURIComponent(next)}`}>Create an account</Link></p>
+    </Shell>
+  )
+}
+
+export function Register() {
+  const { register } = useAuth()
+  const [sp] = useSearchParams()
+  const nav = useNavigate()
+  const [f, setF] = useState({ name: '', phone: '', email: '', password: '', referral: sp.get('ref') || '' })
+  const [agree, setAgree] = useState(false)
+  const [err, setErr] = useState('')
+  const [fields, setFields] = useState({})
+  const [busy, setBusy] = useState(false)
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
+  const submit = async (e) => {
+    e.preventDefault(); setErr(''); setFields({})
+    if (!agree) return setErr('Please accept the Terms and Privacy Policy to continue.')
+    setBusy(true)
+    try {
+      await register({ ...f, email: f.email || undefined, referral: f.referral || undefined, consents: ['terms-of-service', 'privacy-policy'] })
+      nav(sp.get('next') || '/', { replace: true })
+    } catch (e2) { setErr(e2.message); setFields(e2.fields || {}) } finally { setBusy(false) }
+  }
+  return (
+    <Shell title="Create your account" sub="One account for ordering, and later for earning as a provider or rider.">
+      <form onSubmit={submit} className="stack">
+        <Field label="Full name" autoComplete="name" value={f.name} onChange={set('name')} error={fields.name} required />
+        <Field label="Phone number (M-Pesa)" inputMode="tel" autoComplete="tel" placeholder="07XX XXX XXX" value={f.phone} onChange={set('phone')} error={fields.phone} required />
+        <Field label="Email (optional)" type="email" autoComplete="email" value={f.email} onChange={set('email')} error={fields.email} />
+        <Field label="Password (8+ characters)" type="password" autoComplete="new-password" minLength={8} value={f.password} onChange={set('password')} error={fields.password} required />
+        <Field label="Referral code (optional)" value={f.referral} onChange={set('referral')} />
+        <label className="check"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
+          <span>I agree to the <Link to="/page/terms-of-service" target="_blank">Terms</Link> and <Link to="/page/privacy-policy" target="_blank">Privacy Policy</Link>.</span></label>
+        {err && <div className="err-box">{err}</div>}
+        <button className="btn full" disabled={busy}>{busy ? 'Creating…' : 'Create account'}</button>
+      </form>
+      <p className="center small muted" style={{ marginTop: 18 }}>Already registered? <Link to="/login">Sign in</Link></p>
+    </Shell>
+  )
+}
+
+export function Forgot() {
+  const nav = useNavigate()
+  const [f, setF] = useState({ phone: '', code: '', password: '' })
+  const [sent, setSent] = useState(null)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
+  const submit = async (e) => {
+    e.preventDefault(); setErr(''); setBusy(true)
+    try {
+      if (!sent) setSent(await api.post('/auth/otp/request', { phone: f.phone, purpose: 'reset' }))
+      else { await api.post('/auth/password/reset', f); nav('/login', { replace: true }) }
+    } catch (e2) { setErr(e2.message) } finally { setBusy(false) }
+  }
+  return (
+    <Shell title="Reset password" sub="We’ll text a code to your phone.">
+      <form onSubmit={submit} className="stack">
+        <Field label="Phone number" inputMode="tel" value={f.phone} onChange={set('phone')} required />
+        {sent && <><Field label="6-digit code" inputMode="numeric" maxLength={6} value={f.code} onChange={set('code')} required />
+          <Field label="New password" type="password" minLength={8} value={f.password} onChange={set('password')} required /></>}
+        {sent?.devCode && <div className="pill-note">Dev mode code: <b>{sent.devCode}</b></div>}
+        {err && <div className="err-box">{err}</div>}
+        <button className="btn full" disabled={busy}>{sent ? 'Set new password' : 'Send code'}</button>
+      </form>
+      <p className="center small" style={{ marginTop: 18 }}><Link to="/login">Back to sign in</Link></p>
+    </Shell>
+  )
+}

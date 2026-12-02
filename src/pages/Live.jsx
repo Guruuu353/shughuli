@@ -1,0 +1,112 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useApi } from '../api/hooks'
+import { api } from '../api/client'
+import { getSocket } from '../api/socket'
+import { useAuth } from '../auth/AuthProvider'
+import { useStore } from '../lib/store'
+import { money } from '../lib/geo'
+import { Empty, ErrorBox, Skeleton } from '../components/ui'
+import { useSocketEvent } from '../api/hooks'
+
+export function LiveList() {
+  const { data, loading, error, reload } = useApi('/live')
+  useSocketEvent('live:started', () => reload())
+  return (
+    <div className="page">
+      <h1 className="h1">🔴 Live now</h1>
+      <ErrorBox error={error} onRetry={reload} />
+      {loading && !data && <Skeleton h={120} n={2} />}
+      {data && data.items.length === 0 && <Empty emoji="🎥" text="Nobody is live right now. Check the feed for videos and offers."><Link className="btn" to="/feed">Open feed</Link></Empty>}
+      <div className="stack cols">{(data?.items || []).map((s, i) => (
+        <Link key={s.id} to={`/live/${s.id}`} className="card live-row" style={{ background: `linear-gradient(135deg,hsl(${(i * 70 + 150) % 360} 55% 32%),hsl(${(i * 70 + 210) % 360} 60% 22%))`, color: '#fff' }}>
+          <span className="live-tag">● LIVE · {s.viewersNow} watching</span><b style={{ fontSize: 18 }}>{s.title}</b><span>{s.provider.name}</span></Link>))}</div>
+    </div>
+  )
+}
+
+const ICE = [{ urls: 'stun:stun.l.google.com:19302' }]
+
+export function LiveView() {
+  const { id } = useParams()
+  const nav = useNavigate()
+  const { user } = useAuth()
+  const { toast } = useStore()
+  const { data: s, loading, error } = useApi(`/live/${id}`, undefined, { deps: [id] })
+  const [msgs, setMsgs] = useState([])
+  const [viewers, setViewers] = useState(0)
+  const [text, setText] = useState('')
+  const [ended, setEnded] = useState(false)
+  const [vstate, setVstate] = useState('connecting') // connecting | playing | nohost
+  const video = useRef(null)
+  const chatEnd = useRef(null)
+  const pcRef = useRef(null)
+
+  useEffect(() => { if (s) { setMsgs(s.messages || []); setViewers(s.viewersNow); setEnded(s.status !== 'live') } }, [s])
+  useEffect(() => { chatEnd.current?.scrollIntoView({ block: 'nearest' }) }, [msgs.length])
+
+  // socket: join room, chat, presence
+  useEffect(() => {
+    if (!s || s.status !== 'live') return
+    const sock = getSocket()
+    let stop = false, retry = null
+    const closePc = () => { try { pcRef.current?.close() } catch { /* */ } pcRef.current = null }
+    const startRtc = async () => {
+      closePc()
+      if (s.transport === 'embed') return
+      const pc = new RTCPeerConnection({ iceServers: ICE })
+      pcRef.current = pc
+      pc.addTransceiver('video', { direction: 'recvonly' }); pc.addTransceiver('audio', { direction: 'recvonly' })
+      pc.ontrack = (e) => { if (video.current && e.streams[0]) { video.current.srcObject = e.streams[0]; setVstate('playing'); video.current.play?.().catch(() => {}) } }
+      pc.onicecandidate = (e) => { if (e.candidate) sock.emit('live:ice', { id, candidate: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate }) }
+      const offer = await pc.createOffer(); await pc.setLocalDescription(offer)
+      sock.emit('live:offer', { id, sdp: pc.localDescription.toJSON ? pc.localDescription.toJSON() : { type: offer.type, sdp: offer.sdp } })
+      clearTimeout(retry); retry = setTimeout(() => { if (!stop && pcRef.current === pc && pc.connectionState !== 'connected' && !video.current?.srcObject) setVstate('nohost') }, 12000)
+    }
+    const join = () => sock.emit('live:join', { id }, (ack) => {
+      if (stop) return
+      if (ack?.error === 'not_live') return setEnded(true)
+      if (ack?.viewers != null) setViewers(ack.viewers)
+      if (s.transport === 'embed') return setVstate('playing')
+      if (!ack?.hostSocketId) { setVstate('nohost'); retry = setTimeout(join, 6000); return }
+      setVstate('connecting'); startRtc().catch(() => setVstate('nohost'))
+    })
+    const onMsg = (m) => setMsgs((x) => (x.some((y) => y.id === m.id) ? x : [...x.slice(-99), m]))
+    const onViewers = (p) => { if (p.id === id) setViewers(p.count) }
+    const onEnd = () => { setEnded(true); closePc() }
+    const onHostLeft = () => { closePc(); setVstate('nohost'); retry = setTimeout(join, 6000) }
+    const onAnswer = async (p) => { const pc = pcRef.current; if (!pc || p.id !== id) return; try { await pc.setRemoteDescription(typeof p.sdp === 'string' ? { type: 'answer', sdp: p.sdp } : p.sdp) } catch { /* */ } }
+    const onIce = async (p) => { const pc = pcRef.current; if (!pc || p.id !== id || !p.candidate) return; try { await pc.addIceCandidate(p.candidate) } catch { /* */ } }
+    sock.on('live:message', onMsg); sock.on('live:viewers', onViewers); sock.on('live:ended', onEnd); sock.on('live:host-left', onHostLeft); sock.on('live:answer', onAnswer); sock.on('live:ice', onIce); sock.on('connect', join)
+    join()
+    return () => { stop = true; clearTimeout(retry); sock.emit('live:leave', { id }); sock.off('live:message', onMsg); sock.off('live:viewers', onViewers); sock.off('live:ended', onEnd); sock.off('live:host-left', onHostLeft); sock.off('live:answer', onAnswer); sock.off('live:ice', onIce); sock.off('connect', join); closePc() }
+  }, [s?.id, s?.status]) // eslint-disable-line
+
+  const send = (e) => {
+    e.preventDefault()
+    if (!user) return nav(`/login?next=${encodeURIComponent('/live/' + id)}`)
+    const t = text.trim(); if (!t) return
+    setText('')
+    getSocket().emit('live:chat', { id, text: t }, (ack) => { if (ack?.error) api.post(`/live/${id}/message`, { text: t }).catch((er) => toast(er.message, 'err')) })
+  }
+
+  if (loading && !s) return <div className="page"><Skeleton h={300} /></div>
+  if (error) return <div className="page"><button className="back" onClick={() => nav('/live')}>← Live</button><ErrorBox error={error} /></div>
+  if (!s) return null
+  return (
+    <div className="page wide">
+      <button className="back" onClick={() => nav('/live')}>← Live</button>
+      <div className="row between"><h1 className="h1">{s.title}</h1>{!ended && <span className="live-tag">● LIVE · {viewers}</span>}</div>
+      <Link to={`/p/${s.provider.id}`} className="muted">{s.provider.name} ›</Link>
+      <div className="player">
+        {ended ? <div className="center"><div style={{ fontSize: 40 }}>🏁</div><b>This live session has ended</b></div>
+          : s.transport === 'embed' && s.embedUrl ? <iframe title={s.title} src={s.embedUrl} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen style={{ border: 0, width: '100%', height: '100%' }} />
+            : (<><video ref={video} autoPlay playsInline controls muted style={{ width: '100%', height: '100%', background: '#000', display: vstate === 'playing' ? 'block' : 'none' }} />
+              {vstate !== 'playing' && <div className="center pad">{vstate === 'connecting' ? <><div className="spinner" style={{ margin: '0 auto 10px' }} /><p>Connecting to the stream…</p></> : <><div style={{ fontSize: 40 }}>📡</div><p><b>The host isn’t streaming video yet.</b></p><p className="small">You can still chat. We’ll connect automatically when they start.</p></>}</div>}</>)}
+      </div>
+      <div className="livechat" aria-live="polite">{msgs.length === 0 && <span className="muted small">No messages yet.</span>}{msgs.map((m) => <div key={m.id} className="small"><b>{m.name}</b> {m.text}</div>)}<div ref={chatEnd} /></div>
+      {!ended && <form className="row gap8" onSubmit={send}><input value={text} onChange={(e) => setText(e.target.value)} maxLength={300} placeholder={user ? 'Say something…' : 'Sign in to chat'} aria-label="Chat message" /><button className="btn sm">Send</button></form>}
+      {(s.productIds || []).length > 0 && <Link className="btn ghost full" to={`/p/${s.provider.id}`}>See products from {s.provider.name}</Link>}
+    </div>
+  )
+}

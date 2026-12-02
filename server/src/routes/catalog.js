@@ -1,0 +1,160 @@
+import { Router } from 'express'
+import { z } from 'zod'
+import { q, one } from '../db.js'
+import { wrap, parse, notFound, invalid } from '../lib/errors.js'
+import { sqlDistKm } from '../lib/geo.js'
+import { quote, modesForKm, roadKmS } from '../lib/pricing.js'
+import { getSettings } from '../settings.js'
+import { config } from '../config.js'
+
+export const mount = '/'
+const r = Router()
+
+// ---- public config ----
+r.get('/config', wrap(async (_req, res) => {
+  const s = await getSettings()
+  res.json({
+    app: s.app, modes: s.modes, pricing: s.pricing, flags: s.flags,
+    commission: s.commission, tiers: s.tiers, payouts: s.payouts,
+    orders: { cancelWindowMinutes: s.orders.cancelWindowMinutes, laundryPrepHours: s.orders.laundryPrepHours, expressMultiplier: s.orders.expressMultiplier },
+    support: { phone: s.app.supportPhone, whatsapp: s.app.whatsapp, email: s.app.email },
+    vapidPublicKey: config.vapid.publicKey || null,
+    mpesaMode: config.mpesa.mode,
+  })
+}))
+
+r.get('/areas', wrap(async (_req, res) => {
+  res.json(await q('select id, name, zone, lat, lng from areas where active order by sort, name'))
+}))
+
+r.get('/categories', wrap(async (_req, res) => {
+  res.json(await q('select id, name, name_sw, emoji, kind, flow_type, default_mode, provider_types from categories where active order by sort, name'))
+}))
+
+// ---- providers ----
+const PUBLIC_COLS = `p.id, p.type, p.business_name, p.description, p.categories, p.area_id, p.address, p.landmark, p.lat, p.lng,
+  p.logo_url, p.cover_url, p.verified, p.online, p.accepting_orders, p.rating_avg as rating, p.rating_count, p.jobs_done,
+  p.from_price, p.tier, p.hours, p.service_radius_km`
+const like = (s) => '%' + s.replace(/[\\%_]/g, '\\$&') + '%'
+
+r.get('/providers', wrap(async (req, res) => {
+  const f = parse(z.object({
+    cat: z.string().max(60).optional(), area: z.string().max(60).optional(), q: z.string().trim().max(80).optional(),
+    lat: z.coerce.number().min(-90).max(90).optional(), lng: z.coerce.number().min(-180).max(180).optional(),
+    sort: z.enum(['near', 'rating', 'new']).optional(),
+    limit: z.coerce.number().int().min(1).max(50).default(20), offset: z.coerce.number().int().min(0).max(10000).default(0),
+  }), req.query)
+  const where = [`p.status = 'approved'`, `p.type <> 'rider'`]
+  const params = []
+  const add = (v) => (params.push(v), '$' + params.length)
+  if (f.cat) where.push(`$${params.push(f.cat)} = any(p.categories)`)
+  if (f.area) where.push(`p.area_id = ${add(f.area)}`)
+  if (f.q) { const p = add(like(f.q)); where.push(`(p.business_name ilike ${p} or p.description ilike ${p})`) }
+  const hasPos = f.lat != null && f.lng != null
+  const la = hasPos ? add(f.lat) : null, ln = hasPos ? add(f.lng) : null
+  const dist = hasPos ? `case when p.lat is null or p.lng is null then null else round((${sqlDistKm('p.lat', 'p.lng', la + '::float8', ln + '::float8')})::numeric, 1) end` : 'null'
+  const sort = f.sort || (hasPos ? 'near' : 'rating')
+  const order = sort === 'near' && hasPos ? 'distance_km asc nulls last, p.rating_avg desc'
+    : sort === 'new' ? 'p.approved_at desc nulls last, p.created_at desc' : 'p.rating_avg desc, p.rating_count desc, p.jobs_done desc'
+  const lim = add(f.limit), off = add(f.offset)
+  const rows = await q(
+    `select ${PUBLIC_COLS}, ${dist} as distance_km from providers p where ${where.join(' and ')} order by ${order}, p.id limit ${lim} offset ${off}`, params)
+  res.json(rows)
+}))
+
+const itemShape = (i) => ({ id: i.id, categoryId: i.categoryId, group: i.groupName, name: i.name, unit: i.unit, price: i.price, description: i.description, imageUrl: i.imageUrl, featured: i.featured })
+
+r.get('/providers/:id', wrap(async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw notFound('Provider not found')
+  const p = await one(`select ${PUBLIC_COLS}, p.phone, p.whatsapp, p.gallery, p.details, p.status, p.user_id from providers p where p.id = $1`, [req.params.id])
+  const mine = p && req.user && (req.user.id === p.userId || req.user.roles.includes('admin'))
+  if (!p || (p.status !== 'approved' && !mine)) throw notFound('Provider not found')
+  const items = await q('select * from provider_items where provider_id = $1 and available order by sort, group_name nulls last, name', [p.id])
+  const groups = []
+  for (const i of items) {
+    const name = i.groupName || 'Other'
+    let g = groups.find((x) => x.group === name)
+    if (!g) groups.push((g = { group: name, items: [] }))
+    g.items.push(itemShape(i))
+  }
+  const { userId, ...pub } = p
+  res.json({ ...pub, items: groups })
+}))
+
+r.get('/providers/:id/reviews', wrap(async (req, res) => {
+  const f = parse(z.object({ limit: z.coerce.number().int().min(1).max(50).default(20), offset: z.coerce.number().int().min(0).default(0) }), req.query)
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw notFound('Provider not found')
+  const p = await one(`select id, rating_avg as rating, rating_count from providers where id = $1 and status = 'approved'`, [req.params.id])
+  if (!p) throw notFound('Provider not found')
+  const items = await q(
+    `select rv.id, rv.rating, rv.comment, rv.reply, rv.replied_at, rv.created_at, split_part(u.name, ' ', 1) as author
+       from reviews rv join users u on u.id = rv.author_id
+      where rv.provider_id = $1 and rv.status = 'visible' order by rv.created_at desc limit $2 offset $3`, [p.id, f.limit, f.offset])
+  res.json({ rating: p.rating, count: p.ratingCount, items })
+}))
+
+r.get('/search', wrap(async (req, res) => {
+  const { q: term } = parse(z.object({ q: z.string().trim().min(2, 'Type at least 2 letters').max(80) }), req.query)
+  const p = like(term)
+  const providers = await q(
+    `select ${PUBLIC_COLS} from providers p where p.status = 'approved' and p.type <> 'rider'
+       and (p.business_name ilike $1 or p.description ilike $1 or exists (select 1 from unnest(p.categories) c where c ilike $1))
+     order by p.rating_avg desc, p.jobs_done desc limit 20`, [p])
+  const items = await q(
+    `select i.id, i.name, i.unit, i.price, i.group_name, i.image_url, i.category_id, p.id as provider_id, p.business_name as provider_name, p.logo_url as provider_logo
+       from provider_items i join providers p on p.id = i.provider_id
+      where i.available and p.status = 'approved' and p.type <> 'rider' and (i.name ilike $1 or i.description ilike $1)
+      order by i.sales_count desc, i.name limit 30`, [p])
+  res.json({ providers, items })
+}))
+
+r.get('/stations', wrap(async (req, res) => {
+  const area = typeof req.query.area === 'string' ? req.query.area : null
+  res.json(await q(
+    `select id, name, area_id, address, lat, lng, type, hours, services from stations where active and ($1::text is null or area_id = $1) order by name`, [area]))
+}))
+
+// ---- server-authoritative quote ----
+const pt = z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) })
+const quoteSchema = z.object({
+  catId: z.string().min(1).max(60), mode: z.string().min(1).max(30),
+  from: pt.optional(), to: pt,
+  itemsTotal: z.coerce.number().int().min(0).max(5_000_000).default(0),
+  rush: z.boolean().default(false),
+  laundry: z.object({ speed: z.enum(['standard', 'express']).default('standard') }).passthrough().optional(),
+  providerId: z.string().uuid().optional(),
+})
+
+r.post('/quote', wrap(async (req, res) => {
+  const b = parse(quoteSchema, req.body)
+  const s = await getSettings()
+  const cat = await one('select id, kind from categories where id = $1 and active', [b.catId])
+  if (!cat) throw invalid('Unknown category', { catId: 'Unknown category' })
+  if (!s.modes[b.mode]) throw invalid('Unknown travel mode', { mode: 'Unknown mode' })
+  let provider = null
+  if (b.providerId) {
+    provider = await one(`select id, lat, lng from providers where id = $1 and status = 'approved'`, [b.providerId])
+    if (!provider) throw invalid('Unknown provider', { providerId: 'Provider not available' })
+  }
+  let from = b.from
+  if (cat.kind === 'service') {
+    if (!provider || provider.lat == null) throw invalid('Pick a provider to get a service quote', { providerId: 'Required for this category' })
+    from = { lat: provider.lat, lng: provider.lng }
+  } else if (!from) throw invalid('Where from?', { from: 'Required' })
+
+  const km = roadKmS(from, b.to, s)
+  if (km > s.modes[b.mode].maxKm) {
+    throw invalid(`${s.modes[b.mode].label} only covers up to ${s.modes[b.mode].maxKm} km`, { mode: `Too far for ${s.modes[b.mode].label}`, availableModes: modesForKm(km, s).map((m) => m.id).join(',') })
+  }
+  let itemsTotal = b.itemsTotal
+  const express = b.laundry?.speed === 'express'
+  if (express) itemsTotal = Math.round(itemsTotal * s.orders.expressMultiplier)
+
+  const base = cat.kind === 'service'
+    ? { kind: 'service', servicePrice: itemsTotal, budget: 0 }
+    : cat.id === 'laundry' ? { kind: 'errand', servicePrice: itemsTotal, budget: 0 } : { kind: 'errand', servicePrice: 0, budget: itemsTotal }
+  const out = quote({ ...base, mode: b.mode, from, to: b.to, provider: provider && { lat: provider.lat, lng: provider.lng }, rush: b.rush }, s)
+  res.json({ ...out, mode: b.mode, rush: b.rush, express, itemsTotal, availableModes: modesForKm(out.km, s).map((m) => m.id) })
+}))
+
+export default r
