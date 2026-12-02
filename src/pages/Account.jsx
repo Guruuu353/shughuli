@@ -9,12 +9,21 @@ import { Empty, ErrorBox, Skeleton } from '../components/ui'
 
 /* ---------- notifications ---------- */
 export function Notifications() {
-  const { notifs, reloadNotifs } = useAuth()
+  const { notifs, reloadNotifs, user } = useAuth()
   const nav = useNavigate()
   useEffect(() => { reloadNotifs() }, []) // eslint-disable-line
   const open = async (n) => {
     if (!n.read) { await api.post('/me/notifications/read', { ids: [n.id] }).catch(() => {}); reloadNotifs() }
-    if (n.data?.orderId) nav(`/track/${n.data.orderId}`)
+    const d = n.data || {}
+    if (d.orderId) return nav(user?.roles?.includes('admin') && n.type === 'admin' ? `/admin/orders?id=${d.orderId}` : `/track/${d.orderId}`)
+    if (n.type === 'admin' && user?.roles?.includes('admin')) {
+      if (d.providerId) return nav(`/admin/providers?id=${d.providerId}`)
+      if (d.payoutId) return nav('/admin/payments')
+      return nav('/admin')
+    }
+    if (d.ticketId) return nav('/me')
+    if (d.postId) return nav('/feed')
+    if (n.type === 'provider' || d.providerId) return nav('/partner')
   }
   const all = async () => { await api.post('/me/notifications/read', {}).catch(() => {}); reloadNotifs() }
   return (

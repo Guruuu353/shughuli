@@ -25,6 +25,7 @@ export function errorHandler(err, req, res, _next) {
   if (err?.type === 'entity.too.large') return res.status(413).json({ error: { code: 'too_large', message: 'Request too large' } })
   if (err?.name === 'MulterError') return res.status(413).json({ error: { code: 'upload', message: err.message } })
   if (err?.code === 'bad_file') return res.status(400).json({ error: { code: 'bad_file', message: err.message } })
+  if (err?.code === '23503') return res.status(422).json({ error: { code: 'validation', message: 'One of the selected options does not exist', fields: err.constraint ? { [String(err.constraint).replace(/^.*?_(\w+)_fkey$/, '$1')]: 'Not a valid choice' } : undefined } })
   if (err?.code === '23505') return res.status(409).json({ error: { code: 'conflict', message: 'That already exists' } })
   console.error('[error]', req.method, req.originalUrl, err)
   res.status(500).json({ error: { code: 'server', message: 'Something went wrong. Please try again.' } })

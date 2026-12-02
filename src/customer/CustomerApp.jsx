@@ -132,7 +132,8 @@ export default function CustomerApp() {
         </nav>
         <div className="grow" />
         {canInstall && <button className="btn ghost full" onClick={prompt}>📲 {t('install')}</button>}
-        <Link className="btn ghost full" to="/partner">💼 {t('becomePartner')}</Link>
+        {user?.roles?.includes('admin') && <Link className="btn ghost full" to="/admin">🛠️ Admin console</Link>}
+        <Link className="btn ghost full" to="/partner">💼 {user?.roles?.some((r) => r === 'provider' || r === 'rider') ? 'Partner dashboard' : t('becomePartner')}</Link>
         <button className="btn full" onClick={() => nav('/explore')}>＋ {t('book')}</button>
       </aside>
 

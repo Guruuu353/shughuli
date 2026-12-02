@@ -46,7 +46,8 @@ export default function Me({ askConsent }) {
       <Link to="/notifications" className="card row between"><b>🔔 {t('notifications')}</b><span>{notifs.unread > 0 && <i className="count" style={{ display: 'inline-grid' }}>{notifs.unread}</i>} ›</span></Link>
       <Link to="/me/addresses" className="card row between"><b>📍 Saved addresses</b><span>›</span></Link>
       <Link to="/stations" className="card row between"><b>🏪 {t('stations')}</b><span>›</span></Link>
-      <Link to="/partner" className="card row between"><b>💼 {t('becomePartner')} / open partner app</b><span>›</span></Link>
+      {user.roles?.includes('admin') && <Link to="/admin" className="card row between"><b>🛠️ Admin console</b><span>›</span></Link>}
+      <Link to="/partner" className="card row between"><b>💼 {user.roles?.some((r) => r === 'provider' || r === 'rider') ? 'Partner dashboard' : t('becomePartner')}</b><span>›</span></Link>
 
       <div className="card row between"><b>🌍 {t('language')}</b>
         <div className="seg" role="group"><button className={lang === 'en' ? 'on' : ''} onClick={() => setLang('en')}>English</button><button className={lang === 'sw' ? 'on' : ''} onClick={() => setLang('sw')}>Kiswahili</button></div></div>

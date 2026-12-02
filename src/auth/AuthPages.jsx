@@ -23,7 +23,9 @@ export function Login() {
   const { login, otpLogin } = useAuth()
   const [sp] = useSearchParams()
   const nav = useNavigate()
-  const next = sp.get('next') || '/'
+  const nextParam = sp.get('next')
+  const next = nextParam || '/'
+  const home = (u) => nextParam || (u?.roles?.includes('admin') ? '/admin' : '/')
   const [mode, setMode] = useState('password')
   const [f, setF] = useState({ phone: '', password: '', code: '' })
   const [sent, setSent] = useState(null)
@@ -33,9 +35,9 @@ export function Login() {
 
   const run = async (fn) => { setErr(''); setBusy(true); try { await fn() } catch (e) { setErr(e.message) } finally { setBusy(false) } }
   const submit = (e) => { e.preventDefault(); run(async () => {
-    if (mode === 'password') { await login(f.phone, f.password); nav(next, { replace: true }) }
+    if (mode === 'password') { const u = await login(f.phone, f.password); nav(home(u), { replace: true }) }
     else if (!sent) { const r = await api.post('/auth/otp/request', { phone: f.phone, purpose: 'login' }); setSent(r) }
-    else { await otpLogin(f.phone, f.code); nav(next, { replace: true }) }
+    else { const u = await otpLogin(f.phone, f.code); nav(home(u), { replace: true }) }
   }) }
 
   return (

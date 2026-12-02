@@ -16,6 +16,8 @@ Errands/delivery PWA for Nakuru. Monorepo: `/` React + Vite PWA (Vercel), `/serv
 - Vehicle selection: every vehicle is shown; those that cannot cover the distance are greyed out ("Only up to X km"); the best valid one is auto-selected; trips beyond the maximum range (150 km) show a clear message. GPS jitter no longer floods the quote endpoint; the location endpoint accepts coarse desktop/IP accuracy.
 - New: top products + new arrivals rails on Home, provider review replies, provider own-posts endpoint, one-call bulk item import, admin "Featured products" page.
 
+- Admins now land in `/admin` after sign-in; admin/partner links appear in the customer app (sidebar + Me); notifications open the right page (e.g. new application → admin provider review). Rider/provider approval verified end to end (apply → admin approve → rider goes online). Foreign-key errors now return 422 instead of 500.
+
 ### Known gaps (honest list)
 - Real M-Pesa, SMS and web-push are written but **untested** (need your credentials).
 - Turn-by-turn routing uses the public OSRM server (not for heavy production); maneuver banner was only tested with a mocked route; auto-reroute, WebRTC viewer <-> host and voice guidance were not exercised end to end.
@@ -40,6 +42,3 @@ Server on Railway (Postgres plugin, volume at `UPLOAD_DIR`), env vars from `serv
 - Live streaming is WebRTC peer-to-peer (small audiences) or an external embed URL.
 - OSRM public servers are for development; use a paid routing provider in production.
 - Prisma was replaced by plain `pg` + SQL migrations (Prisma binaries were blocked in the build sandbox).
-# shughuli
-# shughuli
-# shughuli
