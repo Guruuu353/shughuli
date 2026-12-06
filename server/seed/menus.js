@@ -139,6 +139,23 @@ export const MENUS = {
     'Buy & deliver (enter the amount)': [['Uniform item', 'amount', null], ['School fees / levy', 'amount', null], ['Lunch / snack', 'amount', null]],
     Handover: [['Photo confirmation at handover', 'add-on', 30]],
   }),
+  fashion: mk('fsh', {
+    'Clothes': [['Dress / outfit (as described)', 'each', null], ['Shirt / blouse', 'each', null], ['Trousers / jeans', 'each', null], ['Suit / jacket', 'each', null]],
+    'Shoes & accessories': [['Shoes', 'pair', null], ['Handbag', 'each', null], ['Belt / watch', 'each', null]],
+    'Tailor': [['Alteration / hemming', 'each', 300], ['New outfit pick-up from tailor', 'each', null]],
+    'Thrift (mitumba)': [['Mitumba bale pick', 'each', null]],
+  }),
+  tech: mk('tch', {
+    'Phones & tablets': [['Smartphone', 'each', null], ['Screen protector', 'each', 300], ['Phone case', 'each', 400]],
+    'Computers': [['Laptop', 'each', null], ['Laptop charger', 'each', null], ['Flash disk 64GB', 'each', 900], ['Mouse / keyboard', 'each', null]],
+    'Accessories': [['Charger & cable', 'set', 800], ['Earphones', 'each', 700], ['Power bank', 'each', 1800]],
+    'Repair pick-up & return': [['Repair pick-up and return (device)', 'trip', 0], ['Quoted repair fee (pay on collection)', 'each', null]],
+  }),
+  business: mk('biz', {
+    'Documents': [['Document delivery / signing', 'each', 0], ['Photocopy / printing / binding', 'per set', null], ['Courier to bus-stage', 'each', null]],
+    'Bank & statutory runs': [['Bank deposit / withdrawal run', 'trip', 0], ['KRA submission / PIN / returns', 'each', null], ['County licence / permit fees', 'each', null], ['NTSA / Huduma service', 'each', null]],
+    'Procurement': [['Office supplies purchase', 'each', null], ['Stationery (reams, pens)', 'each', null], ['Quoted goods (pay on receipt)', 'each', null]],
+  }),
   anything: [],
 }
 
@@ -167,6 +184,9 @@ export const FLOWS = {
   parcels:    { type: 'route', placeTitle: 'Where is it going?', placeHint: 'Pick-up and drop-off can be any area or a Shughuli Point.', itemsTitle: 'Describe the parcel', itemsHint: 'Choose a size and any extras.', itemsLabel: 'Parcel options', fromLabel: 'Pick up from', toLabel: 'Deliver to', ph: 'What are we sending? Fragile? Recipient name & phone' },
   moving:     { type: 'route', placeTitle: 'Where are you moving?', placeHint: 'We pick the right vehicle for the distance.', itemsTitle: 'What are we moving?', itemsHint: 'Add loaders, boxes and extras. Describe big items in notes.', itemsLabel: 'Moving extras', fromLabel: 'Move from', toLabel: 'Move to', ph: 'Bedrooms, big items, floors / stairs, access' },
   school:     { type: 'route', placeTitle: 'Where is it going?', placeHint: 'Handover goes only to the person you name.', itemsTitle: 'What is this run for?', itemsHint: 'Enter amounts for anything the runner buys.', itemsLabel: 'School run', fromLabel: 'Pick up from', toLabel: 'Drop at (school)', ph: 'Child’s name & class, who collects, items' },
+  fashion:    { type: 'shop-me', subs: true, placeTitle: 'Choose a boutique, tailor or shoe shop', placeHint: 'Boutiques, tailors, shoes and thrift. Bought something new? Send it to laundry next.', itemsTitle: 'What are we getting?', itemsHint: 'Add each piece with size and colour in the notes.', itemsLabel: 'Clothing (estimate)', placeNoun: 'boutique or tailor', meLabel: 'Deliver to', ph: 'Size, colour, brand, tailor measurements' },
+  tech:       { type: 'shop-me', subs: true, placeTitle: 'Choose a shop or repair centre', placeHint: 'Phones, laptops, accessories. For repairs we collect and return the device.', itemsTitle: 'What do you need?', itemsHint: 'Model numbers help us get the right one. Repairs: add the fault in notes.', itemsLabel: 'Tech (estimate)', placeNoun: 'tech shop', meLabel: 'Deliver to', ph: 'Model, storage, colour, fault description' },
+  business:   { type: 'me-shop', placeTitle: 'Where is the run going?', placeHint: 'Bank, KRA, county office, supplier. Every receipt is invoice-ready.', itemsTitle: 'What is the business run?', itemsHint: 'Add each task and any fees paid on the company’s behalf.', itemsLabel: 'Tasks & fees', placeNoun: 'office or supplier', meLabel: 'Collect from (your office)', ph: 'Company name for the receipt, KRA PIN, reference numbers' },
   anything:   { type: 'route', placeTitle: 'Where should we go?', placeHint: 'Tell us the route and we will quote you.', itemsTitle: 'Describe the errand', itemsHint: 'Add items with a budget if the runner must buy something.', itemsLabel: 'Errand items', fromLabel: 'Start at', toLabel: 'Finish at', ph: 'Describe the errand in detail' },
   cleaning:   { type: 'at-me', placeTitle: 'Choose a cleaning team', placeHint: 'They travel to you.', itemsTitle: 'What needs cleaning?', itemsHint: 'Pick the packages that fit.', itemsLabel: 'Services', placeNoun: 'team', meLabel: 'Where should they come?', ph: 'Access, pets, special instructions' },
   fundi:      { type: 'at-me', placeTitle: 'Choose a fundi crew', placeHint: 'Fixed call-out price agreed before work.', itemsTitle: 'What needs fixing?', itemsHint: 'Pick the closest job type; the fundi confirms on site.', itemsLabel: 'Services', placeNoun: 'crew', meLabel: 'Where should they come?', ph: 'Describe the problem so they bring the right tools' },

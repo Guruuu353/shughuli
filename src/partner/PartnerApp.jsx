@@ -11,9 +11,10 @@ import { ItemsPage, LivePage, OrdersPage, PostsPage } from './ProviderConsole'
 import { ActivePage, JobsPage, RiderProvider, useRider } from './RiderConsole'
 import { EarningsPage, MorePage, NotifPanel, ProfilePage, ReviewsPage, StatsPage, SupportPage } from './Shared'
 import { TYPES, isRiderType } from './forms'
+import MarketingPage from './Marketing'
 import './partner.css'
 
-const PROVIDER_NAV = [['orders', '🔔', 'Orders'], ['items', '🏷️', 'Items'], ['posts', '📣', 'Posts'], ['earnings', '💰', 'Earnings'], ['live', '🎥', 'Go live'], ['reviews', '⭐', 'Reviews'], ['stats', '📊', 'Stats'], ['support', '💬', 'Support'], ['profile', '👤', 'Profile']]
+const PROVIDER_NAV = [['orders', '🔔', 'Orders'], ['items', '🏷️', 'Items'], ['posts', '📣', 'Posts'], ['earnings', '💰', 'Earnings'], ['marketing', '📢', 'Marketing'], ['live', '🎥', 'Go live'], ['reviews', '⭐', 'Reviews'], ['stats', '📊', 'Stats'], ['support', '💬', 'Support'], ['profile', '👤', 'Profile']]
 const PROVIDER_BOTTOM = ['orders', 'items', 'posts', 'earnings']
 const RIDER_NAV = [['jobs', '🏍️', 'Jobs'], ['active', '🧭', 'Active job'], ['earnings', '💰', 'Earnings'], ['stats', '📊', 'Stats'], ['reviews', '⭐', 'Reviews'], ['support', '💬', 'Support'], ['profile', '👤', 'Profile']]
 const RIDER_BOTTOM = ['jobs', 'active', 'earnings']
@@ -104,7 +105,7 @@ function Shell({ rider }) {
         <div className="pt-content" key={loc.pathname.split('/')[2]}>
           <Routes>
             <Route index element={<Navigate to={home} replace />} />
-            {!rider && <><Route path="orders" element={<OrdersPage />} /><Route path="items" element={<ItemsPage />} /><Route path="posts" element={<PostsPage />} /><Route path="live" element={<LivePage />} /></>}
+            {!rider && <><Route path="orders" element={<OrdersPage />} /><Route path="items" element={<ItemsPage />} /><Route path="posts" element={<PostsPage />} /><Route path="live" element={<LivePage />} /><Route path="marketing" element={<MarketingPage />} /></>}
             {rider && <><Route path="jobs" element={<JobsPage />} /><Route path="active" element={<ActivePage />} /></>}
             <Route path="earnings" element={<EarningsPage />} />
             <Route path="reviews" element={<ReviewsPage />} />

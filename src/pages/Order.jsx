@@ -9,15 +9,20 @@ import { MODE_SW } from '../config/app'
 import { haversine, modesFor, money, validPhone } from '../lib/geo'
 import { useDebounced } from '../lib/hooks'
 import MapView from '../components/MapView'
+import PlaceSheet from '../components/PlaceSheet'
+import { useRoute } from '../lib/route'
 import PaySheet from '../components/PaySheet'
+import { DirectPayCard, MoneyBreakdown, useProviderPay } from '../components/MoneyFlow'
 import LocPick, { areaLoc, toPlace } from '../components/LocPick'
 import { Avatar, ErrorBox, Skeleton, Stars } from '../components/ui'
+import { KIND_EMOJI } from '../components/PlaceSheet'
 
 const DAYS = [['asap', 'ASAP'], ['today', 'Today'], ['tomorrow', 'Tomorrow']]
 const SLOTS = ['8–10am', '10am–12pm', '12–2pm', '2–4pm', '4–6pm', '6–8pm']
 const HEAVY = new Set(['building', 'farminputs', 'produce', 'moving', 'hardware', 'gaswater'])
 const LIGHT_MODES = ['foot', 'bicycle', 'boda', 'tuktuk']
 const HEAVY_MODES = ['boda', 'tuktuk', 'mkokoteni', 'pickup', 'canter']
+const ROUTE_COLOR = '#0B6B4B'
 const whenLabel = (w) => (w.day === 'asap' ? 'As soon as possible' : `${w.day === 'today' ? 'Today' : 'Tomorrow'}, ${w.slot}`)
 
 export default function Order() {
@@ -77,6 +82,11 @@ function PlaceStep({ cat, cp, shop, setShop, me }) {
   const [customName, setCustomName] = useState('')
   const [customArea, setCustomArea] = useState(catalog.areas?.[0]?.id || 'cbd')
   const [loadingId, setLoadingId] = useState(null)
+  const [sheet, setSheet] = useState(false)
+  const dName = useDebounced(customName.trim(), 250)
+  const suggRes = useApi('/places/search', { q: dName, kind: 'shop,market,building,landmark,hospital,school,estate', limit: 8 }, { skip: dName.length < 2, deps: [dName] })
+  const sugg = dName.length >= 2 ? suggRes.data?.items || [] : []
+  const useSuggested = (p) => { setCustomName(p.name); setShop({ kind: 'custom', name: p.name, lat: p.lat, lng: p.lng, areaId: p.areaId || customArea, placeId: p.id, approximate: p.approximate }) }
   const hasProviders = cat.providerTypes?.length > 0
   const { data, loading, error, reload } = useApi('/providers', { cat: cat.id, q: dq, sort: 'near', limit: 50, lat: me.lat, lng: me.lng }, { skip: !hasProviders, deps: [me.lat, me.lng] })
   const rows = data || []
@@ -115,26 +125,31 @@ function PlaceStep({ cat, cp, shop, setShop, me }) {
       )}
       <div className={'card custom ' + (shop?.kind === 'custom' ? 'selected' : '')}>
         <b>📍 {hasProviders ? 'Somewhere else?' : `Which ${cp.placeNoun}?`}</b>
-        <p className="small muted">Type the name of the {cp.placeNoun} and we will go there.</p>
+        <p className="small muted">Type the name of the {cp.placeNoun}. Known places and branches show up as you type.</p>
         <div className="locrow">
           <input value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder={`Name of the ${cp.placeNoun}`} aria-label={`Name of the ${cp.placeNoun}`} />
           <select value={customArea} onChange={(e) => setCustomArea(e.target.value)} aria-label="Area">{(catalog.areas || []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
         </div>
-        <button type="button" className="btn ghost sm" disabled={customName.trim().length < 2} onClick={useCustom}>Use this place</button>
-        {shop?.kind === 'custom' && <span className="small green">✓ {shop.name}</span>}
+        {sugg.length > 0 && <div className="place-list" role="listbox" aria-label="Matching places">{sugg.slice(0, 6).map((p) => (
+          <button type="button" key={p.source + p.id} role="option" aria-selected={shop?.placeId === p.id} className={'place-row ' + (shop?.placeId === p.id ? 'on' : '')} onClick={() => useSuggested(p)}>
+            <span aria-hidden="true">{KIND_EMOJI[p.source === 'provider' ? 'provider' : p.kind] || '📌'}</span><span className="grow"><b>{p.name}</b><small>{[p.areaName, p.source === 'provider' ? 'Shughuli partner' : '', p.children > 0 ? `${p.children} branches / shops inside` : ''].filter(Boolean).join(' · ')}</small></span></button>))}</div>}
+        <div className="row gap8"><button type="button" className="btn ghost sm" disabled={customName.trim().length < 2} onClick={useCustom}>Use this place</button>
+          <button type="button" className="btn ghost sm" onClick={() => setSheet(true)}>📍 Find on map / pick branch</button></div>
+        {shop?.kind === 'custom' && <span className="small green">✓ {shop.name}{shop.approximate ? ' (approximate spot)' : ''}</span>}
       </div>
+      {sheet && <PlaceSheet role="pickup" title={`Which ${cp.placeNoun}?`} onClose={() => setSheet(false)} onDone={(v) => { setSheet(false); setShop({ kind: 'custom', name: v.name, lat: v.lat, lng: v.lng, areaId: v.areaId || customArea, placeId: v.placeId }) }} />}
     </div>
   )
 }
 
-function RouteStep({ cp, from, setFrom, to, setTo, km }) {
+function RouteStep({ cp, from, setFrom, to, setTo, km, routePts, approx }) {
   return (
     <div className="stack">
       <div><h2 className="h2">{cp.placeTitle}</h2><p className="muted">{cp.placeHint}</p></div>
       <LocPick label={cp.fromLabel} value={from} onChange={setFrom} />
       <LocPick label={cp.toLabel} value={to} onChange={setTo} />
-      <MapView height={200} center={from} fitKey={from.key + to.key} markers={[{ lat: from.lat, lng: from.lng, emoji: '🅰️', label: from.name }, { lat: to.lat, lng: to.lng, emoji: '🅱️', label: to.name }]} line={[from, to]} />
-      <div className="muted small">About {km} km by road.</div>
+      <MapView height={200} center={from} fitKey={from.key + to.key + (routePts ? 'r' : '')} markers={[{ id: 'a', lat: from.lat, lng: from.lng, emoji: '🅰️', label: from.name }, { id: 'b', lat: to.lat, lng: to.lng, emoji: '🅱️', label: to.name }]} routes={routePts ? [{ id: 'trip', points: routePts, color: ROUTE_COLOR }] : []} line={routePts ? null : [from, to]} />
+      <div className="muted small">{approx ? 'About' : 'Road distance'} {km} km{approx ? ' (estimate)' : ' by road'}.</div>
     </div>
   )
 }
@@ -194,11 +209,26 @@ function ItemsStep({ cat, cp, shop, groups, qty, setQty, ask, setAsk, extras, se
             <span><b>{e.price ? money(e.price * e.qty) : 'price TBC'}</b> <button type="button" className="x" onClick={() => setExtras(extras.filter((y) => y.id !== e.id))} aria-label={`Remove ${e.name}`}>✕</button></span></div>
         ))}
       </div>
+      {cp.invoice && <InvoiceFields notes={notes} setNotes={setNotes} />}
       <div className="field"><label htmlFor="notes">Notes for the {cat.kind === 'service' ? 'provider' : 'runner'}</label><textarea id="notes" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={cp.ph} /></div>
       {cp.subs && (
         <div className="field"><label>If something is unavailable</label>
           <div className="seg full">{[['similar', 'Pick similar'], ['skip', 'Skip it'], ['call', 'Call me']].map(([k, l]) => <button type="button" key={k} className={subs === k ? 'on' : ''} onClick={() => setSubs(k)}>{l}</button>)}</div></div>
       )}
+    </div>
+  )
+}
+
+// business errands: the runner asks for an invoice-ready receipt in the company's name (stored as the first line of the notes)
+function InvoiceFields({ notes, setNotes }) {
+  const m = /^\[Invoice\] Company: (.*?) · KRA PIN: (.*?)(?:\n|$)/.exec(notes) || []
+  const [co, setCo] = useState(m[1] || ''), [pin, setPin] = useState(m[2] || '')
+  const rest = notes.replace(/^\[Invoice\].*\n?/, '')
+  const upd = (c, p) => { setCo(c); setPin(p); setNotes((c || p ? `[Invoice] Company: ${c} · KRA PIN: ${p}\n` : '') + rest) }
+  return (
+    <div className="card extra"><b>🧾 Invoice-ready receipt</b>
+      <p className="small muted">We ask the shop or office to issue the receipt in your company’s name. Photos are attached to the order.</p>
+      <div className="xrow2"><input value={co} onChange={(e) => upd(e.target.value, pin)} placeholder="Company name" aria-label="Company name on receipt" /><input value={pin} onChange={(e) => upd(co, e.target.value.toUpperCase())} placeholder="KRA PIN" aria-label="KRA PIN" /></div>
     </div>
   )
 }
@@ -222,13 +252,16 @@ function DeliveryStep(p) {
       {flow !== 'route' && <LocPick label={cp.meLabel} value={me} onChange={setMe} hint={flow === 'me-shop' && shop ? `Then to ${shop.name}` : shop && !isService ? `From ${shop.name}` : undefined} />}
       {cp.laundry && <LaundryOptions {...p} />}
       {!isService && (
-        <div className="field"><label>How should it travel? <span className="muted small">({km} km)</span></label>
+        <div className="field"><label>How should it travel? <span className="muted small">({km} km{p.approx ? ', estimate' : ' by road'})</span></label>
           {tooFar && <div className="err-box" role="alert">📏 This trip is about {km} km, which is beyond our delivery range of {maxRange} km. Choose a closer {flow === 'me-shop' ? 'place' : 'delivery address'} (use the dropdown above) or pick another shop.</div>}
+          {p.recReason && !tooFar && <div className="pill-note" data-testid="rec-reason">💡 {p.recReason}</div>}
           <div className="modes">{allowed.map((m) => (
-            <button type="button" key={m.id} disabled={!m.ok} className={'mode ' + (mode === m.id && m.ok ? 'on ' : '') + (!m.ok ? 'off' : '')} onClick={() => m.ok && setModeSel(m.id)} aria-pressed={mode === m.id} title={m.ok ? '' : `Covers up to ${m.maxKm} km`}>
+            <button type="button" key={m.id} disabled={!m.ok} className={'mode ' + (mode === m.id && m.ok ? 'on ' : '') + (!m.ok ? 'off ' : '') + (p.recMode === m.id ? 'rec' : '')} onClick={() => m.ok && setModeSel(m.id)} aria-pressed={mode === m.id} data-mode={m.id} title={m.ok ? '' : m.reason}>
+              {p.recMode === m.id && <em className="rec-badge">Recommended</em>}
               <span style={{ fontSize: 22 }} aria-hidden="true">{m.emoji}</span><b>{lang === 'sw' && MODE_SW[m.id] ? MODE_SW[m.id] : m.label}</b>
-              <small>{m.ok ? m.note : `Only up to ${m.maxKm} km`}</small></button>))}</div>
-          {!tooFar && allowed.some((m) => !m.ok) && <p className="muted small">Greyed-out vehicles can’t cover {km} km. We picked the best one that can.</p>}
+              {m.price != null && m.ok && <span className="mode-price">{money(m.price)} <i>· ~{m.etaMinutes} min</i></span>}
+              <small>{m.ok ? m.note : m.reason || `Only up to ${m.maxKm} km`}</small></button>))}</div>
+          {!tooFar && allowed.some((m) => !m.ok) && <p className="muted small">Greyed-out vehicles can’t take this trip. Prices are delivery + service fee.</p>}
         </div>
       )}
       <WhenPick when={when} setWhen={setWhen} />
@@ -265,17 +298,19 @@ function LaundryOptions({ shop, speed, setSpeed, returnMode, setReturnMode, same
 
 /* ---------- step 4 ---------- */
 function ReviewStep(p) {
-  const { cat, cp, flow, shop, lines, extras, qt, from, to, when, notes, rideNotes, mode, modeInfo, method, setMethod, phone, setPhone, error, user, cfg, returnMode, speed, retQ } = p
+  const { routePts, cat, cp, flow, shop, lines, extras, qt, from, to, when, notes, rideNotes, mode, modeInfo, method, setMethod, phone, setPhone, error, user, cfg, returnMode, speed, retQ } = p
   const isService = flow === 'at-me'
   const q = qt.q
   const markers = useMemo(() => (isService ? [{ lat: to.lat, lng: to.lng, emoji: '🏠' }, { lat: shop.lat, lng: shop.lng, emoji: cat.emoji, label: shop.name }] : [{ lat: from.lat, lng: from.lng, emoji: '🅰️', label: from.name }, { lat: to.lat, lng: to.lng, emoji: '🅱️', label: to.name }]), [from.lat, from.lng, to.lat, to.lng, shop?.name])
   const nLines = lines.length + extras.length
+  const pp = useProviderPay(shop?.kind === 'provider' ? shop.id : null)
+  const direct = pp.mode === 'direct' && !isService && !cp.laundry && (q?.budget || 0) > 0
   const flags = cfg?.flags || {}
   const methods = [['mpesa', 'M-Pesa'], ...(flags.walletEnabled !== false ? [['wallet', `Wallet (${money(user.walletBalance)})`]] : []), ...(flags.cashOnDelivery !== false ? [['cash', 'Cash']] : [])]
   return (
     <div className="stack">
       <h2 className="h2">Review & pay</h2>
-      <MapView height={170} center={from} fitKey={from.lat + ',' + to.lat} markers={markers} line={isService ? [shop, to] : [from, to]} />
+      <MapView height={170} center={from} fitKey={from.lat + ',' + to.lat + (routePts ? 'r' : '')} markers={markers} routes={routePts ? [{ id: 'trip', points: routePts, color: ROUTE_COLOR }] : []} line={routePts ? null : isService ? [shop, to] : [from, to]} />
       <div className="card small">
         <div className="row between"><span className="muted">{isService ? 'Provider' : flow === 'route' ? 'Route' : cp.laundry ? 'Laundry' : 'Shop'}</span><b className="right">{shop ? shop.name : `${from.name} → ${to.name}`}</b></div>
         {!isService && <div className="row between"><span className="muted">{cp.laundry ? 'Collect from' : 'From'}</span><b className="right">{from.name}{from.landmark ? ` · ${from.landmark}` : ''}</b></div>}
@@ -297,16 +332,26 @@ function ReviewStep(p) {
         {qt.error && <ErrorBox error={qt.error} />}
         {q && (<>
           <div className="row between"><span>{isService ? 'Travel fee' : `Delivery${modeInfo ? ` (${modeInfo.label})` : ''}`}</span><b>{money(q.delivery)}</b></div>
+          {q.breakdown && !isService && (
+            <div className="fee-break small muted" data-testid="fee-breakdown">
+              <div className="row between"><span>Base fare</span><span>{money(q.breakdown.base)}</span></div>
+              <div className="row between"><span>Distance ({q.km} km{q.distanceSource === 'estimate' ? ', est.' : ' by road'})</span><span>{money(q.breakdown.distance)}</span></div>
+              {q.breakdown.handling > 0 && <div className="row between"><span>Items & handling ({q.weightClass} load)</span><span>{money(q.breakdown.handling)}</span></div>}
+              {q.breakdown.rushHour > 0 && <div className="row between"><span>Rush-hour surcharge</span><span>{money(q.breakdown.rushHour)}</span></div>}
+              {q.breakdown.rush > 0 && <div className="row between"><span>Rush delivery</span><span>{money(q.breakdown.rush)}</span></div>}
+            </div>)}
           {q.servicePrice > 0 && <div className="row between"><span>{cp.itemsLabel}</span><b>{money(q.servicePrice)}</b></div>}
-          {q.budget > 0 && <div className="row between"><span>Item budget (held)</span><b>{money(q.budget)}</b></div>}
+          {q.budget > 0 && <div className="row between"><span>{direct ? 'Items (you pay the shop directly)' : 'Item budget (held)'}</span><b>{money(q.budget)}</b></div>}
           <div className="row between"><span>Service fee</span><b>{money(q.fee)}</b></div>
           {q.night > 0 && <div className="row between"><span>Night surcharge</span><b>{money(q.night)}</b></div>}
-          <hr /><div className="row between big"><span>Pay now</span><b>{money(q.total)}</b></div>
+          <hr /><div className="row between big"><span>Pay now</span><b>{money(direct ? q.total - q.budget : q.total)}</b></div>
           {cp.laundry && returnMode === 'self' && <div className="small muted">You collect from the laundry yourself, no return trip.</div>}
           {cp.laundry && returnMode !== 'self' && retQ && <div className="small muted">Return trip (about {money(retQ.delivery + retQ.fee)}) is charged when you request it.</div>}
           {q.budget > 0 && <div className="small muted">Unused item budget is refunded to your wallet after the receipt.</div>}
-          <div className="muted small">Estimated {q.etaMin} min · 4-digit handover code included</div></>)}
+          <div className="muted small" data-testid="expected-time">⏱ Expected total time ~{q.expectedMinutes || q.etaMin} min{q.phases ? ` (${q.phases.dispatchMin} to find a rider${q.phases.dwellShopMin ? ` + ${q.phases.dwellShopMin} at the shop` : ''} + ${q.phases.travelMin} riding${q.phases.dwellHandoverMin ? ` + ${q.phases.dwellHandoverMin} handover` : ''})` : ''} · 4-digit handover code included</div></>)}
       </div>
+      {q && <MoneyBreakdown q={q} direct={direct} custom={shop?.kind === 'custom'} shopName={shop?.name} />}
+      {direct && <DirectPayCard shopName={shop?.name} methods={pp.methods} amount={q.budget} />}
       <div className="field"><label>Pay with</label><div className="seg full" role="group">{methods.map(([k, l]) => <button type="button" key={k} className={method === k ? 'on' : ''} onClick={() => setMethod(k)}>{l}</button>)}</div></div>
       {method === 'mpesa' && <div className="field"><label htmlFor="ph">M-Pesa number</label><input id="ph" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0712 345 678" /></div>}
       {error && <p className="err" role="alert">{error}</p>}
@@ -358,7 +403,7 @@ function Wizard({ cat }) {
   const [rTo, setRTo] = useState(() => areaLoc(catalog.areas.find((a) => a.id !== me0.areaId) || catalog.areas[0]))
   const [qty, setQty] = useState({}), [ask, setAsk] = useState({}), [extras, setExtras] = useState([])
   const [notes, setNotes] = useState(''), [subs, setSubs] = useState('similar')
-  const [modeSel, setModeSel] = useState(cat.defaultMode)
+  const [modeSel, setModeSel] = useState(null) // null = let the server recommend
   const [rush, setRush] = useState(false)
   const [when, setWhen] = useState({ day: 'asap', slot: '' })
   const [rideNotes, setRideNotes] = useState('')
@@ -392,28 +437,33 @@ function Wizard({ cat }) {
   const from = isRoute ? rFrom : flow === 'me-shop' ? me : shop || me
   const to = isRoute ? rTo : flow === 'me-shop' ? shop || me : me
   const rf = cfg?.pricing?.roadFactor || 1.3
-  const km = Math.max(0.3, +(haversine(from, to) * rf).toFixed(1))
-  const heavy = HEAVY.has(cat.id)
+  const mode0 = isService ? (cat.defaultMode || 'boda') : modeSel || cat.defaultMode || 'boda'
+  const hasEnds = from?.lat != null && to?.lat != null && (isRoute || !!shop || flow === 'me-shop' && !!shop)
+  const rt = useRoute(hasEnds ? from : null, hasEnds ? to : null, mode0)
+  const approx = !rt.route || rt.route.approximate
+  const km = rt.route && !rt.route.approximate ? Math.max(0.3, rt.route.km) : Math.max(0.3, +(haversine(from, to) * rf).toFixed(1))
+  const routePts = rt.points && rt.points.length > 1 ? rt.points : null
   const byDist = isService ? [] : modesFor(cfg?.modes, km)
-  const fit = heavy ? HEAVY_MODES : LIGHT_MODES
-  const preferred = byDist.filter((m) => fit.includes(m.id))
-  const pool = preferred.length ? preferred : byDist
   const maxRange = Math.max(0, ...Object.values(cfg?.modes || {}).map((m) => m.maxKm || 0))
   const tooFar = !isService && !!cfg?.modes && byDist.length === 0
-  // every vehicle is listed; the ones that cannot cover the distance are disabled (see DeliveryStep)
-  const allowed = isService ? [] : Object.entries(cfg?.modes || {}).map(([id, m]) => ({ id, ...m, ok: km <= m.maxKm, rec: pool.some((x) => x.id === id) })).sort((a, b) => a.maxKm - b.maxKm)
   const okIds = byDist.map((m) => m.id)
-  const mode = isService ? (cat.defaultMode || 'boda') : (okIds.includes(modeSel) ? modeSel : (pool.find((m) => m.id === cat.defaultMode) || pool.find((m) => m.id === 'boda') || pool[0] || {}).id || modeSel)
-  const modeInfo = cfg?.modes?.[mode] && { id: mode, ...cfg.modes[mode] }
+  const userMode = modeSel && okIds.includes(modeSel) ? modeSel : null
   const ready = isRoute || !!shop
   const r4 = (n) => Math.round(n * 1e4) / 1e4 // GPS jitter must not trigger a new quote every second
+  const itemCount = lines.reduce((n, l) => n + l.qty, 0) + extras.reduce((n, e) => n + e.qty, 0)
   const qparams = ready && to?.lat != null && !tooFar ? {
-    catId: cat.id, mode, to: { lat: r4(to.lat), lng: r4(to.lng) }, itemsTotal: Math.round(itemsTotal), rush: isService ? false : rush,
+    catId: cat.id, mode: isService ? (cat.defaultMode || 'boda') : userMode || 'auto', to: { lat: r4(to.lat), lng: r4(to.lng) }, itemsTotal: Math.round(itemsTotal), itemCount, rush: isService ? false : rush,
     ...(!isService ? { from: { lat: r4(from.lat), lng: r4(from.lng) } } : {}), ...(shop?.kind === 'provider' ? { providerId: shop.id } : {}), ...(cp.laundry ? { laundry: { speed } } : {}),
   } : null
   const qt = useQuote(qparams)
+  // vehicles come from the server table (price + ETA + reason); until it answers show distance-only availability
+  const vt = qt.q?.vehicles
+  const allowed = isService ? [] : vt ? vt.map((v) => ({ id: v.mode, ...(cfg?.modes?.[v.mode] || {}), ...v })) : Object.entries(cfg?.modes || {}).map(([id, m]) => ({ id, ...m, ok: km <= m.maxKm, reason: km <= m.maxKm ? '' : `Only up to ${m.maxKm} km` })).sort((a, b) => a.maxKm - b.maxKm)
+  const mode = isService ? (cat.defaultMode || 'boda') : userMode || qt.q?.mode || (okIds.includes('boda') ? 'boda' : okIds[0]) || cat.defaultMode
+  const modeInfo = cfg?.modes?.[mode] && { id: mode, ...cfg.modes[mode] }
+  const recMode = qt.q?.recommendedMode, recReason = qt.q?.recommendedReason
   const retTo = sameReturn ? me : returnTo
-  const retKm = cp.laundry && shop && retTo?.lat != null ? Math.max(0.3, +(haversine(shop, retTo) * rf).toFixed(1)) : 0
+  const retKm = cp.laundry && shop && retTo?.lat != null ? Math.max(0.3, +(haversine(shop, retTo) * rf).toFixed(1)) : 0 // estimate for picking a vehicle; the server prices the real road km
   const retModes = modesFor(cfg?.modes, retKm)
   const retMode = (retModes.find((m) => m.id === 'boda') || retModes[0] || {}).id
   const retQ = useQuote(cp.laundry && shop && retTo?.lat != null && returnMode !== 'self' && retMode ? { catId: cat.id, mode: retMode, from: { lat: r4(shop.lat), lng: r4(shop.lng) }, to: { lat: r4(retTo.lat), lng: r4(retTo.lng) }, itemsTotal: 0, rush: false } : null).q
@@ -439,7 +489,7 @@ function Wizard({ cat }) {
     for (let s = 0; s < 3; s++) { const e = validate(s); if (e) { go(s); return setTimeout(() => setError(e), 0) } }
     if (!qt.q) return setError(qt.error?.message || 'Still working out the price, try again in a moment.')
     if (method === 'mpesa' && !validPhone(phone)) return setError('Enter a valid Safaricom/Airtel number, e.g. 0712 345 678.')
-    if (method === 'wallet' && user.walletBalance < qt.q.total) return setError(`Wallet balance ${money(user.walletBalance)} is too low. Top up or choose M-Pesa.`)
+    if (method === 'wallet' && user.walletBalance < qt.q.total - dAmt) return setError(`Wallet balance ${money(user.walletBalance)} is too low. Top up or choose M-Pesa.`)
     setBusy(true); setError('')
     const body = {
       catId: cat.id, mode, payMethod: method, rush: isService ? false : rush, notes: notes.trim() || undefined, rideNotes: rideNotes.trim() || undefined, ...(cp.subs ? { subs } : {}), when,
@@ -453,7 +503,7 @@ function Wizard({ cat }) {
       if (method === 'wallet') refresh().catch(() => {})
       if (o.paymentError) toast(o.paymentError, 'err')
       if (method === 'mpesa' && o.payment) setPay({ orderId: o.id, paymentId: o.payment.id, amount: o.total })
-      else nav(`/track/${o.id}`, { replace: true })
+      else nav(`/track/${o.id}?new=1`, { replace: true })
     } catch (e) {
       const f = e.fields ? Object.values(e.fields).filter((v) => typeof v === 'string').join(' · ') : ''
       setError(e.message + (f && !e.message.includes(f) ? ` (${f})` : ''))
@@ -463,9 +513,11 @@ function Wizard({ cat }) {
     try { const p = await api.post('/payments/mpesa/stk', { orderId: pay.orderId, phone }); setPay({ ...pay, paymentId: p.id }) } catch (e) { toast(e.message, 'err'); nav(`/track/${pay.orderId}`, { replace: true }) }
   }
 
-  const sp2 = { cat, cp, flow, shop, me, setMe, from, to, km, tooFar, maxRange, allowed, mode, modeInfo, setModeSel, when, setWhen, rush, setRush, rideNotes, setRideNotes, speed, setSpeed, returnMode, setReturnMode, sameReturn, setSameReturn, returnTo, setReturnTo, retQ, cfg, lang, itemsTotal }
+  const sp2 = { routePts, approx, recMode, recReason, cat, cp, flow, shop, me, setMe, from, to, km, tooFar, maxRange, allowed, mode, modeInfo, setModeSel, when, setWhen, rush, setRush, rideNotes, setRideNotes, speed, setSpeed, returnMode, setReturnMode, sameReturn, setSameReturn, returnTo, setReturnTo, retQ, cfg, lang, itemsTotal }
   const last = step === names.length - 1
-  const total = qt.q?.total
+  const pp = useProviderPay(shop?.kind === 'provider' ? shop.id : null)
+  const dAmt = pp.mode === 'direct' && flow !== 'at-me' && !cp.laundry && qt.q ? qt.q.budget || 0 : 0 // goods money paid straight to the shop
+  const total = qt.q ? qt.q.total - dAmt : undefined
   return (
     <div className="page wide">
       <button className="back" onClick={() => (step > 0 ? go(step - 1) : nav(-1))}>← {step > 0 ? 'Back' : 'Cancel'}</button>
@@ -473,7 +525,7 @@ function Wizard({ cat }) {
       <Stepper names={names} step={step} onJump={go} />
       <div className="wiz">
         <div className="wiz-main">
-          {step === 0 && (isRoute ? <RouteStep cp={cp} from={rFrom} setFrom={setRFrom} to={rTo} setTo={setRTo} km={km} /> : <PlaceStep cat={cat} cp={cp} shop={shop} setShop={(s) => { setShop(s); setQty({}); setError('') }} me={me} />)}
+          {step === 0 && (isRoute ? <RouteStep cp={cp} from={rFrom} setFrom={setRFrom} to={rTo} setTo={setRTo} km={km} routePts={routePts} approx={approx} /> : <PlaceStep cat={cat} cp={cp} shop={shop} setShop={(s) => { setShop(s); setQty({}); setError('') }} me={me} />)}
           {step === 1 && <ItemsStep cat={cat} cp={cp} shop={shop} groups={groups} qty={qty} setQty={setQty} ask={ask} setAsk={setAsk} extras={extras} setExtras={setExtras} notes={notes} setNotes={setNotes} subs={subs} setSubs={setSubs} />}
           {step === 2 && <DeliveryStep {...sp2} />}
           {step === 3 && <ReviewStep {...sp2} lines={lines} extras={extras} qt={qt} notes={notes} method={method} setMethod={setMethod} phone={phone} setPhone={setPhone} error={error} user={user} />}
@@ -488,7 +540,7 @@ function Wizard({ cat }) {
         <div><div className="muted small">{total ? (cp.laundry ? 'Pay now' : 'Total') : names[step]}</div><b>{total ? money(total) : '—'}</b></div>
         <button className="btn lg" onClick={last ? submit : next} disabled={busy}>{busy ? 'Placing…' : last ? 'Place order' : 'Continue →'}</button>
       </div>
-      {pay && <PaySheet paymentId={pay.paymentId} amount={pay.amount} phone={phone} onSuccess={() => { refresh().catch(() => {}); nav(`/track/${pay.orderId}`, { replace: true }) }} onRetry={retryPay} onClose={() => nav(`/track/${pay.orderId}`, { replace: true })} />}
+      {pay && <PaySheet paymentId={pay.paymentId} amount={pay.amount} phone={phone} onSuccess={() => { refresh().catch(() => {}); nav(`/track/${pay.orderId}?new=1`, { replace: true }) }} onRetry={retryPay} onClose={() => nav(`/track/${pay.orderId}`, { replace: true })} />}
     </div>
   )
 }

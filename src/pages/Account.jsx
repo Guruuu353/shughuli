@@ -38,56 +38,7 @@ export function Notifications() {
   )
 }
 
-/* ---------- saved addresses ---------- */
-export function Addresses() {
-  const nav = useNavigate()
-  const { catalog, locate, toast } = useStore()
-  const { data, loading, error, reload } = useApi('/me/addresses')
-  const blank = { label: '', areaId: '', lat: null, lng: null, landmark: '', isDefault: false }
-  const [f, setF] = useState(null)
-  const [id, setId] = useState(null)
-  const [err, setErr] = useState('')
-  const area = (aid) => catalog.areas?.find((a) => a.id === aid)
-  const setArea = (aid) => { const a = area(aid); setF({ ...f, areaId: aid, lat: a?.lat ?? f.lat, lng: a?.lng ?? f.lng }) }
-  const gps = async () => { try { const g = await locate(); setF((x) => ({ ...x, lat: g.lat, lng: g.lng })) } catch (e) { setErr(e.message) } }
-  const save = async (e) => {
-    e.preventDefault(); setErr('')
-    if (f.lat == null) return setErr('Choose an area or use your GPS location.')
-    try {
-      const body = { label: f.label, areaId: f.areaId || null, lat: f.lat, lng: f.lng, landmark: f.landmark || null, isDefault: f.isDefault }
-      if (id) await api.patch(`/me/addresses/${id}`, body); else await api.post('/me/addresses', body)
-      setF(null); setId(null); reload(); toast('Address saved', 'ok')
-    } catch (e2) { setErr(e2.message) }
-  }
-  const del = async (a) => { if (!window.confirm(`Delete “${a.label}”?`)) return; try { await api.del(`/me/addresses/${a.id}`); reload() } catch (e) { toast(e.message, 'err') } }
-  const def = async (a) => { try { await api.patch(`/me/addresses/${a.id}`, { isDefault: true }); reload() } catch (e) { toast(e.message, 'err') } }
-  return (
-    <div className="page">
-      <button className="back" onClick={() => nav('/me')}>← Me</button>
-      <h1 className="h1">Saved addresses</h1>
-      <ErrorBox error={error} onRetry={reload} />
-      {loading && !data && <Skeleton h={64} n={2} />}
-      {data?.length === 0 && !f && <Empty emoji="📍" text="No saved addresses yet. Add Home or Work to order faster." />}
-      <div className="stack">{(data || []).map((a) => (
-        <div key={a.id} className="card"><div className="row between"><b>{a.label} {a.isDefault && <span className="chip sm on">Default</span>}</b><span className="muted small">{area(a.areaId)?.name || ''}</span></div>
-          {a.landmark && <div className="small muted">{a.landmark}</div>}
-          <div className="row gap8" style={{ marginTop: 8 }}><button className="btn sm ghost" onClick={() => { setId(a.id); setF({ label: a.label, areaId: a.areaId || '', lat: a.lat, lng: a.lng, landmark: a.landmark || '', isDefault: a.isDefault }) }}>Edit</button>
-            {!a.isDefault && <button className="btn sm ghost" onClick={() => def(a)}>Make default</button>}<button className="btn sm ghost" onClick={() => del(a)}>Delete</button></div></div>))}</div>
-      {f ? (
-        <form className="card stack" onSubmit={save}>
-          <b>{id ? 'Edit address' : 'New address'}</b>
-          <div className="field"><label htmlFor="al">Name</label><input id="al" value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} placeholder="Home, Work, Mama’s…" required /></div>
-          <div className="locrow"><select value={f.areaId} onChange={(e) => setArea(e.target.value)} aria-label="Area"><option value="">Area…</option>{(catalog.areas || []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select><button type="button" className="btn ghost sm" onClick={gps}>📡 GPS</button></div>
-          <input value={f.landmark} onChange={(e) => setF({ ...f, landmark: e.target.value })} placeholder="Landmark, house no., gate colour" aria-label="Landmark" />
-          <label className="check"><input type="checkbox" checked={f.isDefault} onChange={(e) => setF({ ...f, isDefault: e.target.checked })} /> Make default</label>
-          {f.lat != null && <span className="small green">✓ Location set</span>}
-          {err && <p className="err small" role="alert">{err}</p>}
-          <div className="row gap8"><button className="btn grow">Save</button><button type="button" className="btn ghost" onClick={() => { setF(null); setId(null); setErr('') }}>Cancel</button></div>
-        </form>
-      ) : <button className="btn full" onClick={() => { setF(blank); setId(null) }}>＋ Add address</button>}
-    </div>
-  )
-}
+export { default as Addresses } from './Addresses'
 
 /* ---------- support ---------- */
 export function Support() {

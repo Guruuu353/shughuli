@@ -12,6 +12,8 @@ import {
   listOrders, loadOrder, orderEvents, shapeOrder, viewerOf, getMyProvider, providerAccept, providerReject, providerReady, providerStart, serviceComplete,
 } from '../lib/orderFlow.js'
 import { providerOrder } from './orders.js'
+import { confirmShopPayment, validatePaymentProfile } from '../lib/payflow.js'
+import { cleanVehicles, activeFrom, legacyToList } from '../lib/vehicles.js'
 
 export const mount = '/provider'
 const r = Router()
@@ -28,12 +30,15 @@ const vehicleSchema = z.object({
   modes: z.array(z.string().max(30)).max(8).default([]), plate: str(20).optional(), makeModel: str(80).optional(), color: str(30).optional(),
   capacityKg: num(0, 100000).optional(), licenceNo: str(40).optional(),
 }).passthrough()
+const vehicleItem = z.object({ id: z.string().max(40).optional(), mode: str(20), plate: str(20).optional(), makeModel: str(80).optional(), color: str(30).optional(), licenceNo: str(40).optional(),
+  insuranceExpiry: str(10).optional().nullable(), capacityKg: z.union([z.coerce.number(), z.literal('')]).optional().nullable(), photoUrl: str(500).optional().nullable() })
 const profileFields = {
   businessName: str(120).min(2), description: str(1000).optional(), phone: str(20).optional(), whatsapp: str(20).optional(), email: z.string().trim().email().max(120).optional(),
   categories: z.array(z.string().max(60)).max(30), areaId: str(60).optional(), address: str(200).optional(), landmark: str(200).optional(),
   lat: num(-90, 90).optional(), lng: num(-180, 180).optional(), serviceRadiusKm: num(0.5, 200).optional(),
   hours: hoursSchema, logoUrl: str(500).optional(), coverUrl: str(500).optional(), gallery: z.array(str(500)).max(12),
   vehicle: vehicleSchema, documents: z.record(z.string().max(60), z.union([z.string().max(500), z.number(), z.boolean(), z.null()])),
+  vehicles: z.array(vehicleItem).max(10), payment: z.any(),
   details: z.record(z.string().max(60), z.any()), payout: z.object({ method: z.enum(['mpesa']).default('mpesa'), phone: str(20), accountName: str(100).optional() }),
 }
 const TYPES = ['shop', 'laundry', 'service', 'rider', 'mover']
@@ -44,7 +49,7 @@ const applySchema = z.object({
   type: z.enum(TYPES), ...profileFields,
   categories: profileFields.categories.default([]), gallery: profileFields.gallery.default([]), details: profileFields.details.default({}),
   documents: profileFields.documents.default({}), docs: z.array(docSchema).max(15).default([]),
-  vehicle: vehicleSchema.optional(), hours: hoursSchema.optional(), payout: profileFields.payout.optional(),
+  vehicle: vehicleSchema.optional(), vehicles: vehicleItem.array().max(10).optional(), payment: z.any().optional(), hours: hoursSchema.optional(), payout: profileFields.payout.optional(),
   acceptTerms: z.literal(true, { errorMap: () => ({ message: 'You must accept the agreement to apply' }) }),
 }).passthrough()
 const APPLY_KEYS = new Set([...Object.keys(applySchema.shape)])
@@ -77,7 +82,15 @@ function validateTyped(b, s) {
 r.post('/apply', wrap(async (req, res) => {
   const b = parse(applySchema, req.body)
   const s = await getSettings()
+  const isRider = ['rider', 'mover'].includes(b.type)
+  let vehicles = []
+  if (isRider && b.vehicles?.length) {
+    vehicles = cleanVehicles(b.vehicles, b.type, s)
+    b.vehicle = { ...(b.vehicle || {}), ...activeFrom(vehicles[0]) }
+  }
   validateTyped(b, s)
+  if (isRider && !vehicles.length) vehicles = legacyToList(b.vehicle)
+  const paymentProfile = b.payment ? validatePaymentProfile(b.payment) : {}
   const extra = {}
   for (const [k, v] of Object.entries(b)) if (!APPLY_KEYS.has(k)) extra[k] = v // typed answers sent at top level
   const details = { ...b.details, ...extra }
@@ -111,6 +124,7 @@ r.post('/apply', wrap(async (req, res) => {
       const seen = await t.one('select 1 as x from consents where user_id = $1 and doc_slug = $2 and version = $3', [req.user.id, slug, page.version])
       if (!seen) await t.exec('insert into consents(user_id, doc_slug, version, ip) values ($1,$2,$3,$4)', [req.user.id, slug, page.version, req.ip || null])
     }
+    await t.exec('update providers set vehicles = $2::jsonb, active_vehicle_id = $3, payment = $4::jsonb where id = $1', [p.id, JSON.stringify(vehicles), vehicles[0]?.id || null, JSON.stringify(paymentProfile)])
     return p
   })
   await audit(req, 'provider.apply', 'provider', prov.id, { type: b.type, agreement: slug })
@@ -149,11 +163,19 @@ r.patch('/me', wrap(async (req, res) => {
     const files = [...(p.documents?.files || []), ...(b.docs || []).map((d) => ({ ...d, status: 'pending', uploadedAt: new Date().toISOString() }))]
     b.documents = { ...(p.documents || {}), ...(b.documents || {}), files }
   }
-  if (b.vehicle) b.vehicle = { ...(p.vehicle || {}), ...b.vehicle }
+  if (b.payment) b.payment = validatePaymentProfile(b.payment)
+  if (b.vehicles && ['rider', 'mover'].includes(p.type)) {
+    b.vehicles = cleanVehicles(b.vehicles, p.type, await getSettings(), { requireLicence: false })
+    if (!b.vehicles.length) throw invalid('Keep at least one vehicle', { vehicles: 'Required' })
+    const act = b.vehicles.find((v) => v.id === p.activeVehicleId) || b.vehicles[0]
+    b.activeVehicleId = act.id
+    b.vehicle = { ...(p.vehicle || {}), ...activeFrom(act) }
+  } else delete b.vehicles
+  if (b.vehicle && !b.vehicles) b.vehicle = { ...(p.vehicle || {}), ...b.vehicle }
   if (b.details) b.details = { ...(p.details || {}), ...b.details }
   const row = await update('providers', 'id', p.id, b,
-    ['businessName', 'description', 'phone', 'whatsapp', 'email', 'categories', 'areaId', 'address', 'landmark', 'lat', 'lng', 'serviceRadiusKm', 'hours', 'logoUrl', 'coverUrl', 'gallery', 'vehicle', 'documents', 'details', 'payout'],
-    { json: ['hours', 'gallery', 'vehicle', 'documents', 'details', 'payout'] })
+    ['businessName', 'description', 'phone', 'whatsapp', 'email', 'categories', 'areaId', 'address', 'landmark', 'lat', 'lng', 'serviceRadiusKm', 'hours', 'logoUrl', 'coverUrl', 'gallery', 'vehicle', 'documents', 'details', 'payout', 'payment', 'vehicles', 'activeVehicleId'],
+    { json: ['hours', 'gallery', 'vehicle', 'documents', 'details', 'payout', 'payment', 'vehicles'] })
   await audit(req, 'provider.update', 'provider', p.id, { fields: Object.keys(b) })
   res.json(row)
 }))
@@ -233,6 +255,7 @@ r.post('/orders/:id/accept', act((o, req) => providerAccept(o, req.user)))
 r.post('/orders/:id/reject', act((o, req) => providerReject(o, req.user, parse(z.object({ reason: str(200).optional() }), req.body).reason)))
 r.post('/orders/:id/ready', act((o, req) => providerReady(o, req.user)))
 r.post('/orders/:id/start', act((o, req) => providerStart(o, req.user)))
+r.post('/orders/:id/confirm-payment', act((o, req) => confirmShopPayment(o, req.user, parse(z.object({ mpesaCode: str(12).optional() }), req.body))))
 r.post('/orders/:id/complete', act((o, req) => serviceComplete(o, req.user, parse(z.object({ code: str(10).min(1), lat: num(-90, 90).optional(), lng: num(-180, 180).optional() }), req.body))))
 
 // ---- earnings & payouts (works for every provider type incl. riders) ----

@@ -7,7 +7,8 @@ import { requireAuth } from '../middleware/auth.js'
 import { config } from '../config.js'
 import { getSettings } from '../settings.js'
 import { normalizePhone } from '../lib/phone.js'
-import { initiateStk, processCallback } from '../lib/mpesa.js'
+import { initiateStk, processCallback, validCallbackSecret } from '../lib/mpesa.js'
+import { processB2cResult, startPayoutScheduler, collectModeFor } from '../lib/payflow.js'
 import { loadOrder } from '../lib/orderFlow.js'
 
 export const mount = '/payments'
@@ -21,9 +22,35 @@ export const shapePayment = (p) => ({
 // Safaricom webhook. The secret in the path is the only auth; always ACK once the secret is right so Daraja does not retry forever.
 const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y) }
 r.post('/mpesa/callback/:secret', wrap(async (req, res) => {
-  if (!same(req.params.secret, config.mpesa.callbackSecret)) throw forbidden('Invalid callback')
+  if (!(await validCallbackSecret(req.params.secret))) throw forbidden('Invalid callback')
   try { await processCallback(req.body) } catch (e) { console.error('[mpesa callback]', e) }
   res.json({ ResultCode: 0, ResultDesc: 'Accepted' })
+}))
+
+r.post('/mpesa/b2c/result/:secret', wrap(async (req, res) => {
+  if (!(await validCallbackSecret(req.params.secret))) throw forbidden('Invalid callback')
+  try { await processB2cResult(req.body) } catch (e) { console.error('[b2c result]', e) }
+  res.json({ ResultCode: 0, ResultDesc: 'Accepted' })
+}))
+r.post('/mpesa/b2c/timeout/:secret', wrap(async (req, res) => {
+  if (!(await validCallbackSecret(req.params.secret))) throw forbidden('Invalid callback')
+  res.json({ ResultCode: 0, ResultDesc: 'Accepted' })
+}))
+
+// Public: how money moves on this platform (used by checkout, tracking and the partner app to explain "where your money goes").
+r.get('/config', wrap(async (_req, res) => {
+  const s = await getSettings()
+  const { collection, release, payout, display } = s.payments
+  res.json({ collection: { mode: collection.mode, allowSelfCollect: collection.allowSelfCollect }, release: { itemsTo: release.itemsTo }, payout: { shop: payout.shop, rider: payout.rider, minShop: payout.minShop, minRider: payout.minRider, dailyHour: payout.dailyHour }, display, commission: display.showCommission ? s.commission : null, serviceFeePct: s.pricing.serviceFeePct })
+}))
+// Public: how a given shop is paid (so checkout can show its paybill/till when it collects directly).
+r.get('/provider/:id', wrap(async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw notFound('Provider not found')
+  const p = await one(`select id, business_name, payment from providers where id = $1 and status = 'approved'`, [req.params.id])
+  if (!p) throw notFound('Provider not found')
+  const s = await getSettings()
+  const mode = collectModeFor(p, s)
+  res.json({ providerId: p.id, name: p.businessName, mode, methods: mode === 'direct' ? p.payment.methods : [] })
 }))
 
 r.use(requireAuth)
@@ -68,4 +95,5 @@ r.get('/:id', wrap(async (req, res) => {
   res.json(shapePayment(p))
 }))
 
+startPayoutScheduler()
 export default r

@@ -6,12 +6,25 @@ import { ApiTable, Badge, Card, Empty, ErrorBox, HBars, KV, Loading, LocalTable,
 
 const TABS = [['payments', 'Payments'], ['ledger', 'Ledger'], ['payouts', 'Payout queue'], ['wallets', 'Wallets & cash']]
 
+function MoneySummary() {
+  const { data, error } = useApi('/admin/payments/summary')
+  if (error) return null
+  const d = data
+  return <div className="a-grid a-g4" data-testid="money-summary">
+    <StatCard icon="🔒" label="Held in escrow" value={d ? kes(d.heldInEscrow.amount) : '…'} sub={d && `${d.heldInEscrow.orders} paid order(s) in progress`} />
+    <StatCard icon="🏪" label="Owed to shops" value={d ? kes(d.owedToShops.amount) : '…'} sub={d && `${d.owedToShops.people} shop wallet(s)`} />
+    <StatCard icon="🏍️" label="Owed to riders" value={d ? kes(d.owedToRiders.amount) : '…'} sub={d && `${d.payoutsPending.n} payout(s) waiting: ${kes(d.payoutsPending.amount)}`} />
+    <StatCard icon="🏦" label="Platform revenue" value={d ? kes(d.platformRevenue.period) : '…'} sub={d && `Last 30 days · all time ${kes(d.platformRevenue.allTime)}`} />
+  </div>
+}
+
 export default function Payments() {
   const [sp, setSp] = useSearchParams()
   const tab = sp.get('tab') || 'payments'
   const { stats } = useBadges()
   return (
     <Page title="Payments" sub="M-Pesa receipts, wallet ledger, payouts and balances">
+      <MoneySummary />
       <Tabs tabs={TABS.map(([id, label]) => ({ id, label, count: id === 'payouts' ? stats?.pendingPayouts || undefined : undefined }))} value={tab} onChange={(t) => setSp({ tab: t })} />
       {tab === 'payments' && <PaymentsTab />}
       {tab === 'ledger' && <LedgerTab />}
@@ -59,6 +72,12 @@ function PayoutsTab() {
   const act = useAct(), ask = useConfirm()
   const { reload: reloadBadges } = useBadges()
   const [rk, setRk] = useState(0)
+  const ms = useApi('/admin/payments/mpesa-settings')
+  const b2c = !!ms.data?.checks?.find((c) => c.key === 'b2c')?.ok
+  const payB2c = async (p) => {
+    const r = await ask({ title: `Send ${kes(p.amount)} via M-Pesa?`, message: `Money goes straight to ${p.method?.phone || p.userPhone} using B2C. This cannot be undone.`, confirmLabel: 'Send now' })
+    if (r && await act(() => api.post(`/admin/payouts/${p.id}/pay`, { b2c: true }), 'Payout sent')) { setRk((n) => n + 1); reloadBadges() }
+  }
   const pay = async (p) => {
     const r = await ask({ title: `Mark ${kes(p.amount)} as paid?`, message: `Send ${kes(p.amount)} to ${p.userName} on M-Pesa (${p.method?.phone || p.userPhone}) first, then record the transaction code here. The user is notified.`, confirmLabel: 'Mark as paid', extra: { label: 'M-Pesa transaction reference', placeholder: 'e.g. SKL4X9Q2AB', required: true }, reason: { label: 'Note (optional)' } })
     if (r && await act(() => api.post(`/admin/payouts/${p.id}/pay`, { mpesaRef: r.extra, note: r.reason || undefined }), 'Payout recorded')) { setRk((n) => n + 1); reloadBadges() }
@@ -70,7 +89,7 @@ function PayoutsTab() {
     { key: 'method', label: 'To', render: (p) => <span className="mono">{p.method?.phone || '-'}</span> },
     { key: 'status', label: 'Status', render: (p) => <Status s={p.status} /> },
     { key: 'mpesaRef', label: 'M-Pesa ref', render: (p) => (p.mpesaRef ? <span className="mono">{p.mpesaRef}</span> : '-') },
-    { key: 'act', label: '', align: 'r', noCsv: true, render: (p) => ['requested', 'approved'].includes(p.status) ? <button className="a-btn sm" onClick={(e) => { e.stopPropagation(); pay(p) }}>Mark paid</button> : <span className="mut xs">{dt(p.processedAt)}</span> },
+    { key: 'act', label: '', align: 'r', noCsv: true, render: (p) => ['requested', 'approved'].includes(p.status) ? <span className="a-row" style={{ gap: 4, justifyContent: 'flex-end' }}>{b2c && <button className="a-btn sm" onClick={(e) => { e.stopPropagation(); payB2c(p) }}>Pay via M-Pesa</button>}<button className={'a-btn sm' + (b2c ? ' sec' : '')} onClick={(e) => { e.stopPropagation(); pay(p) }}>Mark paid</button></span> : <span className="mut xs">{dt(p.processedAt)}</span> },
   ]
   return <ApiTable path="/admin/payouts" columns={cols} csv="payouts" noSearch refreshKey={rk} initialFilters={{ status: 'requested' }} emptyText="No payouts in this state" emptyIcon="🎉"
     filters={[{ key: 'status', label: 'Status', options: ['requested', 'approved', 'paid', 'rejected'].map((s) => [s, human(s)]) }]} />

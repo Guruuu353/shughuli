@@ -6,6 +6,7 @@ import { wrap, parse, badRequest, notFound, invalid, conflict, AppError } from '
 import { hashPassword, verifyPassword } from '../lib/auth.js'
 import { audit } from '../lib/audit.js'
 import { requireAuth, publicUser } from '../middleware/auth.js'
+import { setMarketingConsent, marketingSchema } from '../lib/consent.js'
 
 export const mount = '/me'
 const r = Router()
@@ -59,9 +60,12 @@ r.post('/location', locLimit, wrap(async (req, res) => {
   res.json({ ok: true, stored: true })
 }))
 
+// PATCH /me/consent {location?: bool, marketing?: {optIn, channels?: {push,sms,whatsapp,email}}}; at least one key.
 r.patch('/consent', wrap(async (req, res) => {
-  const b = parse(z.object({ location: z.boolean() }), req.body)
-  const u = await tx(async ({ one: o, exec: e }) => {
+  const b = parse(z.object({ location: z.boolean().optional(), marketing: marketingSchema.optional() })
+    .refine((x) => x.location !== undefined || x.marketing, { message: 'Nothing to change' }), req.body)
+  let u = req.user
+  if (b.location !== undefined) u = await tx(async ({ one: o, exec: e }) => {
     // withdrawing consent also erases the last known position (logs follow the 90-day retention job)
     const row = b.location
       ? await o('update users set location_consent = true, updated_at = now() where id = $1 returning *', [req.user.id])
@@ -69,7 +73,11 @@ r.patch('/consent', wrap(async (req, res) => {
     await e('insert into consents(user_id, doc_slug, version) values ($1,$2,$3)', [req.user.id, b.location ? 'location-granted' : 'location-withdrawn', 1])
     return row
   })
-  await audit(req, b.location ? 'me.location_consent_on' : 'me.location_consent_off', 'user', req.user.id)
+  if (b.location !== undefined) await audit(req, b.location ? 'me.location_consent_on' : 'me.location_consent_off', 'user', req.user.id)
+  if (b.marketing) {
+    u = await setMarketingConsent(req, req.user.id, b.marketing, 'settings')
+    await audit(req, b.marketing.optIn ? 'me.marketing_opt_in' : 'me.marketing_opt_out', 'user', req.user.id, { channels: u.marketingChannels })
+  }
   res.json(publicUser(u))
 }))
 
@@ -79,8 +87,13 @@ const addrFields = {
   areaId: z.string().max(60).nullable().optional(),
   lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180),
   landmark: z.string().trim().max(200).nullable().optional(),
+  building: z.string().trim().max(120).nullable().optional(), unit: z.string().trim().max(40).nullable().optional(), floor: z.string().trim().max(20).nullable().optional(),
+  notes: z.string().trim().max(300).nullable().optional(), kind: z.enum(['home', 'work', 'other']).optional(),
+  contactPhone: z.string().trim().max(20).nullable().optional(), placeId: z.string().max(80).nullable().optional(),
   isDefault: z.boolean().optional(),
 }
+const EXTRA = ['building', 'unit', 'floor', 'notes', 'contactPhone', 'placeId']
+const snake = (k) => k.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase())
 const checkArea = async (areaId) => {
   if (areaId && !(await one('select 1 as x from areas where id = $1', [areaId]))) throw invalid('Unknown area', { areaId: 'Unknown area' })
 }
@@ -98,8 +111,9 @@ r.post('/addresses', wrap(async (req, res) => {
     if (n >= 20) throw badRequest('You can save up to 20 addresses')
     const def = b.isDefault || n === 0
     if (def) await e('update addresses set is_default = false where user_id = $1', [req.user.id])
-    return o('insert into addresses(user_id, label, area_id, lat, lng, landmark, is_default) values ($1,$2,$3,$4,$5,$6,$7) returning *',
-      [req.user.id, b.label, b.areaId || null, b.lat, b.lng, b.landmark || null, def])
+    if (b.placeId && !(await o('select 1 as x from places where id = $1', [b.placeId]))) b.placeId = null
+    return o('insert into addresses(user_id, label, area_id, lat, lng, landmark, is_default, building, unit, floor, notes, kind, contact_phone, place_id) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning *',
+      [req.user.id, b.label, b.areaId || null, b.lat, b.lng, b.landmark || null, def, b.building || null, b.unit || null, b.floor || null, b.notes || null, b.kind || 'home', b.contactPhone || null, b.placeId || null])
   })
   res.status(201).json(row)
 }))
@@ -114,6 +128,8 @@ r.patch('/addresses/:id', wrap(async (req, res) => {
     const next = { ...b }
     if (b.isDefault === false && cur.isDefault) delete next.isDefault // there must always be one default; set another as default instead
     const has = (k) => next[k] !== undefined
+    for (const k of EXTRA) if (has(k)) await e(`update addresses set ${snake(k)} = $1 where id = $2`, [k === 'placeId' && next[k] && !(await o('select 1 as x from places where id = $1', [next[k]])) ? null : next[k] || null, cur.id])
+    if (has('kind') && next.kind) await e('update addresses set kind = $1 where id = $2', [next.kind, cur.id])
     return o(
       `update addresses set label = case when $1 then $2 else label end, area_id = case when $3 then $4 else area_id end,
          lat = case when $5 then $6 else lat end, lng = case when $7 then $8 else lng end,

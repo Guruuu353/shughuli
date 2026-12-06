@@ -61,11 +61,12 @@ export function RiderProvider({ children }) {
   useInterval(ping, online ? 5000 : 0)
 
   const getFix = () => new Promise((res, rej) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, timeout: 15000 }) : rej(new Error('no geolocation')))
-  const goOnline = async (grant) => {
+  const [pickVeh, setPickVeh] = useState(false)
+  const goOnline = async (grant, vehicleId) => {
     setBusy(true)
     try {
       let fix; try { fix = await getFix() } catch (e) { throw new Error(e.code === 1 ? 'Location permission denied. Enable it in your browser settings to go online.' : 'Could not get your location. Move to an open area and try again.') }
-      const r = await api.post('/rider/online', { online: true, locationConsent: grant || undefined, lat: fix.coords.latitude, lng: fix.coords.longitude, accuracy: fix.coords.accuracy })
+      const r = await api.post('/rider/online', { online: true, vehicleId: vehicleId || undefined, locationConsent: grant || undefined, lat: fix.coords.latitude, lng: fix.coords.longitude, accuracy: fix.coords.accuracy })
       setOnline(!!r.online); setConsent(false); me.reload(); refresh?.()
       toast('You are online - jobs will appear here')
     } catch (e) { if (e.fields?.locationConsent) setConsent(true); else toast(errMsg(e), 'err') } finally { setBusy(false) }
@@ -74,16 +75,32 @@ export function RiderProvider({ children }) {
     setBusy(true)
     try { await api.post('/rider/online', { online: false }); setOnline(false); toast('You are offline') } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
-  const toggle = (v) => { unlockAudio(); if (v) { const d = me.data; if (d && !d.locationConsent) setConsent(true); else goOnline() } else goOffline() }
-  const v = useMemo(() => ({ me: me.data, reloadMe: me.reload, online, toggle, pos, gpsErr, busy }), [me.data, online, pos, gpsErr, busy]) // eslint-disable-line
+  const toggle = (v) => { unlockAudio(); if (v) { const d = me.data; if ((d?.vehicles || []).length > 1) setPickVeh(true); else if (d && !d.locationConsent) setConsent(true); else goOnline() } else goOffline() }
+  const chooseVehicle = async (vid) => {
+    setPickVeh(false)
+    if (online) { try { await api.post('/rider/vehicle', { vehicleId: vid }); toast('Vehicle changed'); me.reload() } catch (e) { toast(errMsg(e), 'err') } return }
+    if (me.data && !me.data.locationConsent) { setConsent(vid); return }
+    goOnline(false, vid)
+  }
+  const v = useMemo(() => ({ me: me.data, reloadMe: me.reload, online, toggle, pos, gpsErr, busy, openVehicles: () => setPickVeh(true) }), [me.data, online, pos, gpsErr, busy]) // eslint-disable-line
   return (
     <RiderCtx.Provider value={v}>
       {children}
+      {pickVeh && (
+        <Sheet title={online ? 'Change vehicle' : 'Which vehicle are you using today?'} onClose={() => setPickVeh(false)}>
+          <p className="muted small">You will only see jobs this vehicle can carry. Customers see its number plate.</p>
+          <div className="stack" data-testid="vehicle-picker">{(me.data?.vehicles || []).map((x) => (
+            <button key={x.id} className={'card row gap10' + (x.id === me.data.activeVehicleId ? ' on' : '')} style={{ textAlign: 'left' }} onClick={() => chooseVehicle(x.id)}>
+              <span className="grow"><b>{x.mode}{x.plate ? ' · ' + x.plate : ''}</b><div className="muted small">{[x.makeModel, x.color, x.capacityKg ? x.capacityKg + ' kg' : ''].filter(Boolean).join(' · ') || ' '}</div></span>
+              {x.id === me.data.activeVehicleId && <span className="pt-pill green">last used</span>}
+            </button>))}</div>
+        </Sheet>
+      )}
       {consent && (
         <Sheet title="Share your location?" onClose={() => setConsent(false)}>
           <p>To go online, Shughuli needs your live location so we can send you nearby jobs and let customers follow their delivery.</p>
           <ul className="perks"><li>📍 Location is shared only while you are online</li><li>🔒 Customers only see you on their active order</li><li>You can switch off any time by going offline</li></ul>
-          <button className="btn full lg" disabled={busy} onClick={() => goOnline(true)}>{busy ? 'Getting location…' : 'Allow and go online'}</button>
+          <button className="btn full lg" disabled={busy} onClick={() => goOnline(true, typeof consent === 'string' ? consent : undefined)}>{busy ? 'Getting location…' : 'Allow and go online'}</button>
           <button className="btn ghost full" onClick={() => setConsent(false)}>Not now</button>
         </Sheet>
       )}
@@ -92,11 +109,13 @@ export function RiderProvider({ children }) {
 }
 
 export function OnlineCard() {
-  const { online, toggle, busy, pos, gpsErr } = useRider()
+  const { online, toggle, busy, pos, gpsErr, me, openVehicles } = useRider()
+  const av = (me?.vehicles || []).find((x) => x.id === me?.activeVehicleId)
   return (
     <div className={'card pt-online' + (online ? ' on' : '')}>
       <div className="grow"><b>{online ? 'You are online' : 'You are offline'}</b>
-        <div className="small">{online ? (pos ? `GPS ±${Math.round(pos.accuracy || 0)} m · sharing every 5 s` : gpsErr || 'Finding your location…') : 'Go online to receive nearby jobs'}</div></div>
+        <div className="small">{online ? (pos ? `GPS ±${Math.round(pos.accuracy || 0)} m · sharing every 5 s` : gpsErr || 'Finding your location…') : 'Go online to receive nearby jobs'}</div>
+        {(me?.vehicles || []).length > 0 && <div className="small">🏍️ {av ? `${av.mode}${av.plate ? ' · ' + av.plate : ''}` : 'Choose a vehicle'}{me.vehicles.length > 1 && <> · <button className="linkbtn" onClick={openVehicles}>Change</button></>}</div>}</div>
       <Switch on={online} onChange={toggle} disabled={busy} label="Online" />
     </div>
   )
@@ -308,13 +327,20 @@ export function ActivePage() {
   )
 }
 function PickupSheet({ o, codeAtPickup, budgeted, busy, onClose, onGo }) {
-  const [code, setCode] = useState(''), [total, setTotal] = useState(''), [receipt, setReceipt] = useState('')
+  const [code, setCode] = useState(''), [total, setTotal] = useState(''), [receipt, setReceipt] = useState(''), [got, setGot] = useState(false), [shopCode, setShopCode] = useState('')
+  const shop = !!o.provider && o.kind !== 'service' && !codeAtPickup
+  const waitPay = o.paymentMode === 'direct' && !o.shopPaymentConfirmedAt
+  const needReceipt = budgeted && o.payMethod !== 'cash'
   const cap = Math.floor((o.quote?.budget || 0) * 1.1)
   return (
     <Sheet title="Confirm pickup" onClose={onClose}>
       {codeAtPickup && <><p className="muted small">The customer is with you - ask for their handover code.</p><TextIn label="Handover code" value={code} onChange={setCode} inputMode="numeric" maxLength={6} /></>}
-      {budgeted && <><TextIn label="Actual items total (KES)" type="number" min="0" value={total} onChange={setTotal} hint={`Customer budget ${money(o.quote.budget)}`} /><Upload label="Receipt photo" value={receipt} onChange={setReceipt} capture="environment" /></>}
-      <button className="btn full" disabled={busy || (codeAtPickup && !code.trim()) || (budgeted && total === '')} onClick={() => onGo({ ...(codeAtPickup ? { code: code.trim() } : {}), ...(budgeted && total !== '' ? { actualItemsTotal: Number(total) } : {}), ...(receipt ? { receiptUrl: receipt } : {}) })}>{busy ? 'Saving…' : 'Confirm picked up'}</button>
+      {shop && waitPay && <div className="pill-note" data-testid="wait-shop-pay">💳 The customer pays this shop directly. Wait until the shop marks <b>payment confirmed</b> before taking the goods.</div>}
+      {shop && !waitPay && <><p className="muted small">Collect the goods from {o.provider.name}. Enter the shop's pickup code (shown in their app) or tick "goods received".</p>
+        <TextIn label="Shop pickup code (optional)" value={shopCode} onChange={setShopCode} inputMode="numeric" maxLength={6} />
+        <label className="check"><input type="checkbox" checked={got} onChange={(e) => setGot(e.target.checked)} /><span>I have received all the goods</span></label></>}
+      {budgeted && <><TextIn label="Actual items total (KES)" type="number" min="0" value={total} onChange={setTotal} hint={`Customer budget ${money(o.quote.budget)}`} /><Upload label={needReceipt ? 'Receipt photo (required - Shughuli pays you back from the held budget)' : 'Receipt photo'} value={receipt} onChange={setReceipt} capture="environment" /></>}
+      <button className="btn full" disabled={busy || (codeAtPickup && !code.trim()) || (budgeted && total === '') || (needReceipt && !receipt) || (shop && (waitPay || (!got && !shopCode.trim())))} onClick={() => onGo({ ...(codeAtPickup ? { code: code.trim() } : {}), ...(shop ? { goodsReceived: got || !!shopCode.trim(), ...(shopCode.trim() ? { code: shopCode.trim() } : {}) } : {}), ...(budgeted && total !== '' ? { actualItemsTotal: Number(total) } : {}), ...(receipt ? { receiptUrl: receipt } : {}) })}>{busy ? 'Saving…' : 'Confirm picked up'}</button>
     </Sheet>
   )
 }

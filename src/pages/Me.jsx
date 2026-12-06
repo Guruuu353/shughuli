@@ -54,6 +54,7 @@ export default function Me({ askConsent }) {
 
       <div className="card">
         <div className="row between"><b>📡 Share my location</b><button className={'switch ' + (user.locationConsent ? 'on' : '')} role="switch" aria-checked={!!user.locationConsent} aria-label="Share my location while the app is open" onClick={() => consent(!user.locationConsent)}><i /></button></div>
+        <div className="row between" style={{ marginTop: 10 }}><b>📣 Offers &amp; promotions</b><button className={'switch ' + (user.marketingConsentAt && user.marketingChannels?.length ? 'on' : '')} role="switch" aria-checked={!!user.marketingChannels?.length} aria-label="Receive offers and promotions" onClick={async () => { try { const on = !user.marketingChannels?.length; await api.patch('/me/consent', { marketing: { optIn: on, channels: on ? ['sms', 'push'] : [] } }); await refresh(); toast(on ? 'Offers on' : 'Offers off', 'ok') } catch (e) { toast(e.message, 'err') } }}><i /></button></div>
         <p className="muted small">While on, your position is sent while the app is open to show nearby shops and help riders find you. Turning it off erases your last saved position.</p>
       </div>
 
@@ -62,7 +63,7 @@ export default function Me({ askConsent }) {
           : <p className="muted small">On Android Chrome: menu ⋮ → “Add to Home screen”. On iPhone Safari: Share → “Add to Home Screen”.</p>}</div>
 
       <div className="card stack"><b>❓ {t('help')}</b>
-        <Link className="linkbtn" to="/page/how-to-use">{t('howItWorks')}</Link><Link className="linkbtn" to="/page/faq">FAQ</Link><Link className="linkbtn" to="/me/support">Support tickets</Link>
+        <Link className="linkbtn" to="/how-it-works">▶ {t('howItWorks')} (slides)</Link><Link className="linkbtn" to="/page/how-to-use">Written guide</Link><Link className="linkbtn" to="/page/faq">FAQ</Link><Link className="linkbtn" to="/me/support">Support tickets</Link>
         <Link className="linkbtn" to="/page/terms-of-service">Terms of Service</Link><Link className="linkbtn" to="/page/privacy-policy">Privacy Policy</Link><Link className="linkbtn" to="/page/refund-and-cancellation">Refunds & cancellation</Link><Link className="linkbtn" to="/page">All pages</Link></div>
 
       <div className="card">{pw ? (

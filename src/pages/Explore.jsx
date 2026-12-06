@@ -7,7 +7,10 @@ import { useDebounced } from '../lib/hooks'
 import { useAuth } from '../auth/AuthProvider'
 import { money } from '../lib/geo'
 import { Avatar, BannerCard, Empty, ErrorBox, ProviderCard, Skeleton } from '../components/ui'
-import MapView from '../components/MapView'
+import MapPanel from '../components/MapPanel'
+import Marquee from '../components/Marquee'
+import { useMyOrders } from '../lib/useOrders'
+import { useRoute } from '../lib/route'
 
 export default function Explore({ askConsent }) {
   const { t, here, catalog, catName, cat: catOf, gps, locate, toast } = useStore()
@@ -31,6 +34,17 @@ export default function Explore({ askConsent }) {
   const current = catOf(cat)
   const rows = useMemo(() => (list.data || []).filter((p) => (!verified || p.verified) && (!openOnly || p.acceptingOrders)), [list.data, verified, openOnly])
   const pins = rows.filter((p) => p.lat != null && p.lng != null)
+  const stations = useApi('/stations')
+  const addrs = useApi('/me/addresses', undefined, { skip: !user })
+  const orders = useMyOrders('active')
+  const ao = (orders.data || []).find((o) => o.pickup?.lat != null && o.dropoff?.lat != null && !['delivered', 'cancelled', 'pending_payment'].includes(o.status))
+  const rt = useRoute(view === 'map' && ao ? ao.pickup : null, ao?.dropoff, ao?.mode || 'boda')
+  const layers = useMemo(() => [
+    { key: 'shops', label: 'Shops', emoji: '🏪', markers: pins.map((p) => ({ id: p.id, lat: p.lat, lng: p.lng, emoji: catOf(p.categories?.[0])?.emoji || '🏪', label: p.businessName, info: { title: p.businessName, sub: `${Number(p.rating || 0).toFixed(1)}★ · ${p.ratingCount || 0} reviews${p.distanceKm != null ? ` · ${Number(p.distanceKm).toFixed(1)} km` : ''}`, lines: [p.address, p.acceptingOrders ? 'Open for orders' : 'Closed now'].filter(Boolean), to: `/p/${p.id}`, toLabel: 'View shop' } })) },
+    { key: 'stations', label: 'Shughuli Points', emoji: '📮', markers: (stations.data || []).map((s) => ({ id: 'st' + s.id, lat: s.lat, lng: s.lng, emoji: '📮', label: s.name, info: { title: s.name, sub: 'Shughuli Point', lines: [s.address, s.hours].filter(Boolean), to: `/order/parcels?station=${s.id}`, toLabel: 'Send a parcel from here' } })) },
+    ...(user ? [{ key: 'addrs', label: 'My addresses', emoji: '🏠', markers: (addrs.data || []).map((a) => ({ id: 'ad' + a.id, lat: a.lat, lng: a.lng, emoji: a.kind === 'work' ? '💼' : '🏠', label: a.label, info: { title: a.label, sub: [a.building, a.unit && `Unit ${a.unit}`, a.floor && `Floor ${a.floor}`].filter(Boolean).join(' · '), lines: [a.landmark, a.notes].filter(Boolean), to: '/me/addresses', toLabel: 'Manage addresses' } })) }] : []),
+    ...(ao ? [{ key: 'order', label: 'Active order route', emoji: '🛣️', markers: [], routes: rt.points ? [{ id: 'ao', points: rt.points, color: '#0B6B4B' }] : [] }] : []),
+  ], [pins.map((p) => p.id).join(), stations.data, addrs.data, ao?.id, rt.points, user?.id]) // eslint-disable-line
 
   const useMyLoc = async () => {
     try { await locate(); askConsent?.() } catch (e) { toast(e.message, 'err') }
@@ -41,10 +55,10 @@ export default function Explore({ askConsent }) {
       <h1 className="h1">{current ? `${current.emoji} ${catName(current)}` : t('explore')}</h1>
       <div className="search"><span aria-hidden="true">🔎</span><input value={q} onChange={(e) => { setQ(e.target.value); upd('q', e.target.value) }} placeholder={t('search')} aria-label="Search" /></div>
 
-      <div className="hscroll chips-row" role="group" aria-label="Categories">
+      <Marquee label="Services">
         <button className={'chip ' + (!cat ? 'on' : '')} onClick={() => upd('cat', '')}>All</button>
         {(catalog.categories || []).map((c) => <button key={c.id} className={'chip ' + (cat === c.id ? 'on' : '')} onClick={() => upd('cat', c.id)}>{c.emoji} {catName(c).split(' ')[0]}</button>)}
-      </div>
+      </Marquee>
 
       {current && (
         <div className="card note"><p>Order {catName(current).toLowerCase()} from a shop below or type your own place.</p>
@@ -89,11 +103,7 @@ export default function Explore({ askConsent }) {
           <button className="btn" onClick={() => nav('/order/anything')}>✨ Post a custom errand</button>
         </Empty>
       )}
-      {view === 'map' && pins.length > 0 && (
-        <MapView height={340} center={here} fitKey={cat + dq + sort + pins.length}
-          markers={pins.map((p) => ({ id: p.id, lat: p.lat, lng: p.lng, emoji: catOf(p.categories?.[0])?.emoji || '🏪', label: `${p.businessName} · ${Number(p.rating).toFixed(1)}★` }))}
-          onPick={(m) => nav(`/p/${m.id}`)} />
-      )}
+      {view === 'map' && <MapPanel height={380} center={here} fitKey={cat + dq + sort + pins.length + (ao ? 'o' : '')} layers={layers} />}
       <div className="stack cols" style={{ marginTop: 12 }}>{rows.map((p) => <ProviderCard key={p.id} p={p} cat={cat} />)}</div>
       {(banners.data?.items || [])[0] && <BannerCard b={banners.data.items[0]} onClick={(b) => api.post(`/banners/${b.id}/click`).catch(() => {})} />}
     </div>

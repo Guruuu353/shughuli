@@ -19,6 +19,16 @@ r.get('/', wrap(async (_req, res) => {
   res.json({ items })
 }))
 
+// WebRTC ICE servers from settings group `live` (default: Google STUN). Real mobile networks need a TURN server here.
+export async function iceServers() {
+  const { live } = await getSettings()
+  const out = []
+  if (live.stunUrls?.length) out.push({ urls: live.stunUrls })
+  if (live.turnUrls?.length) out.push({ urls: live.turnUrls, username: live.turnUsername || undefined, credential: live.turnCredential || undefined })
+  return out
+}
+r.get('/ice', wrap(async (_req, res) => res.json({ iceServers: await iceServers() })))
+
 r.get('/:id', wrap(async (req, res) => {
   const id = parse(z.string().uuid(), req.params.id)
   const s = await one(`${SESSION} where s.id = $1`, [id])

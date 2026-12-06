@@ -65,6 +65,7 @@ export function Register() {
   const nav = useNavigate()
   const [f, setF] = useState({ name: '', phone: '', email: '', password: '', referral: sp.get('ref') || '' })
   const [agree, setAgree] = useState(false)
+  const [mkt, setMkt] = useState(false)
   const [err, setErr] = useState('')
   const [fields, setFields] = useState({})
   const [busy, setBusy] = useState(false)
@@ -74,7 +75,7 @@ export function Register() {
     if (!agree) return setErr('Please accept the Terms and Privacy Policy to continue.')
     setBusy(true)
     try {
-      await register({ ...f, email: f.email || undefined, referral: f.referral || undefined, consents: ['terms-of-service', 'privacy-policy'] })
+      await register({ ...f, email: f.email || undefined, referral: f.referral || undefined, consents: ['terms-of-service', 'privacy-policy'], marketing: { optIn: mkt, channels: mkt ? ['sms', 'push'] : [] } })
       nav(sp.get('next') || '/', { replace: true })
     } catch (e2) { setErr(e2.message); setFields(e2.fields || {}) } finally { setBusy(false) }
   }
@@ -88,6 +89,8 @@ export function Register() {
         <Field label="Referral code (optional)" value={f.referral} onChange={set('referral')} />
         <label className="check"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
           <span>I agree to the <Link to="/page/terms-of-service" target="_blank">Terms</Link> and <Link to="/page/privacy-policy" target="_blank">Privacy Policy</Link>.</span></label>
+        <label className="check"><input type="checkbox" checked={mkt} onChange={(e) => setMkt(e.target.checked)} />
+          <span>Send me offers and promotions (optional). You can opt out any time in Me → Privacy.</span></label>
         {err && <div className="err-box">{err}</div>}
         <button className="btn full" disabled={busy}>{busy ? 'Creating…' : 'Create account'}</button>
       </form>

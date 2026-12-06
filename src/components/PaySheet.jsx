@@ -3,6 +3,7 @@ import { Sheet } from './ui'
 import { api } from '../api/client'
 import { useSocketEvent } from '../api/hooks'
 import { money } from '../lib/geo'
+import { Tick, Confetti } from './Celebrate'
 
 // Follows an M-Pesa STK payment: polls GET /payments/:id (and listens to the payment:update socket event).
 // props: paymentId, amount, phone, onSuccess(payment), onClose, onRetry()
@@ -31,7 +32,8 @@ export default function PaySheet({ paymentId, amount, phone, onSuccess, onClose,
   return (
     <Sheet title="M-Pesa payment" onClose={ok ? () => {} : onClose}>
       <div className="center pad" aria-live="polite">
-        <div style={{ fontSize: 48 }} aria-hidden="true">{ok ? '✅' : failed ? '⚠️' : '📲'}</div>
+        {ok && <Confetti />}
+        {ok ? <Tick size={72} /> : <div style={{ fontSize: 48 }} aria-hidden="true">{failed ? '⚠️' : '📲'}</div>}
         <h3>{ok ? 'Payment received' : failed ? (st === 'cancelled' ? 'Payment cancelled' : 'Payment failed') : 'Check your phone'}</h3>
         <p className="muted">
           {ok ? `${money(amount)} paid${pay?.receipt ? ` · receipt ${pay.receipt}` : ''}.`

@@ -3,7 +3,8 @@ import { z } from 'zod'
 import { q, one } from '../db.js'
 import { wrap, parse, notFound, invalid } from '../lib/errors.js'
 import { sqlDistKm } from '../lib/geo.js'
-import { quote, modesForKm, roadKmS } from '../lib/pricing.js'
+import { quote, modesForKm, roadKmS, vehicleTable, modeFitsClass, weightClassOf } from '../lib/pricing.js'
+import { getRoadKm } from '../lib/routing.js'
 import { getSettings } from '../settings.js'
 import { config } from '../config.js'
 
@@ -14,7 +15,7 @@ const r = Router()
 r.get('/config', wrap(async (_req, res) => {
   const s = await getSettings()
   res.json({
-    app: s.app, modes: s.modes, pricing: s.pricing, flags: s.flags,
+    app: s.app, modes: s.modes, pricing: s.pricing, flags: s.flags, speeds: s.speeds,
     commission: s.commission, tiers: s.tiers, payouts: s.payouts,
     orders: { cancelWindowMinutes: s.orders.cancelWindowMinutes, laundryPrepHours: s.orders.laundryPrepHours, expressMultiplier: s.orders.expressMultiplier },
     support: { phone: s.app.supportPhone, whatsapp: s.app.whatsapp, email: s.app.email },
@@ -62,7 +63,7 @@ r.get('/providers', wrap(async (req, res) => {
   res.json(rows)
 }))
 
-const itemShape = (i) => ({ id: i.id, categoryId: i.categoryId, group: i.groupName, name: i.name, unit: i.unit, price: i.price, description: i.description, imageUrl: i.imageUrl, featured: i.featured })
+const itemShape = (i) => ({ id: i.id, categoryId: i.categoryId, group: i.groupName, name: i.name, unit: i.unit, price: i.price, description: i.description, imageUrl: i.imageUrl, media: i.media || [], featured: i.featured })
 
 r.get('/providers/:id', wrap(async (req, res) => {
   if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw notFound('Provider not found')
@@ -117,7 +118,8 @@ r.get('/stations', wrap(async (req, res) => {
 // ---- server-authoritative quote ----
 const pt = z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) })
 const quoteSchema = z.object({
-  catId: z.string().min(1).max(60), mode: z.string().min(1).max(30),
+  catId: z.string().min(1).max(60), mode: z.string().min(1).max(30), // mode may be 'auto' (server recommends)
+  itemCount: z.coerce.number().int().min(0).max(999).default(0),
   from: pt.optional(), to: pt,
   itemsTotal: z.coerce.number().int().min(0).max(5_000_000).default(0),
   rush: z.boolean().default(false),
@@ -130,7 +132,7 @@ r.post('/quote', wrap(async (req, res) => {
   const s = await getSettings()
   const cat = await one('select id, kind from categories where id = $1 and active', [b.catId])
   if (!cat) throw invalid('Unknown category', { catId: 'Unknown category' })
-  if (!s.modes[b.mode]) throw invalid('Unknown travel mode', { mode: 'Unknown mode' })
+  if (b.mode !== 'auto' && !s.modes[b.mode]) throw invalid('Unknown travel mode', { mode: 'Unknown mode' })
   let provider = null
   if (b.providerId) {
     provider = await one(`select id, lat, lng from providers where id = $1 and status = 'approved'`, [b.providerId])
@@ -142,19 +144,36 @@ r.post('/quote', wrap(async (req, res) => {
     from = { lat: provider.lat, lng: provider.lng }
   } else if (!from) throw invalid('Where from?', { from: 'Required' })
 
-  const km = roadKmS(from, b.to, s)
-  if (km > s.modes[b.mode].maxKm) {
-    throw invalid(`${s.modes[b.mode].label} only covers up to ${s.modes[b.mode].maxKm} km`, { mode: `Too far for ${s.modes[b.mode].label}`, availableModes: modesForKm(km, s).map((m) => m.id).join(',') })
-  }
+  // real road distance when the routing service answers (cached, and remembered so POST /orders prices the same km)
+  const rd = await getRoadKm(from, b.to, s)
+  const km = rd.approximate ? roadKmS(from, b.to, s) : Math.max(0.3, rd.km)
+  const items = { count: b.itemCount, catId: cat.id }
   let itemsTotal = b.itemsTotal
   const express = b.laundry?.speed === 'express'
   if (express) itemsTotal = Math.round(itemsTotal * s.orders.expressMultiplier)
-
   const base = cat.kind === 'service'
     ? { kind: 'service', servicePrice: itemsTotal, budget: 0 }
     : cat.id === 'laundry' ? { kind: 'errand', servicePrice: itemsTotal, budget: 0 } : { kind: 'errand', servicePrice: 0, budget: itemsTotal }
-  const out = quote({ ...base, mode: b.mode, from, to: b.to, provider: provider && { lat: provider.lat, lng: provider.lng }, rush: b.rush }, s)
-  res.json({ ...out, mode: b.mode, rush: b.rush, express, itemsTotal, availableModes: modesForKm(out.km, s).map((m) => m.id) })
+  const prov = provider && { lat: provider.lat, lng: provider.lng }
+  const defMode = (await one('select default_mode from categories where id = $1', [cat.id]))?.defaultMode
+  const table = vehicleTable({ ...base, from, to: b.to, provider: prov, rush: b.rush, km, items, catDefaultMode: defMode }, s)
+  let mode = b.mode
+  if (mode === 'auto') mode = table.recommendedMode || (cat.kind === 'service' ? defMode || 'boda' : null)
+  if (!mode || !s.modes[mode]) {
+    throw invalid(`No vehicle can carry this ${km} km trip`, { mode: 'Too far', availableModes: '' })
+  }
+  if (cat.kind !== 'service' && km > s.modes[mode].maxKm) {
+    throw invalid(`${s.modes[mode].label} only covers up to ${s.modes[mode].maxKm} km`, { mode: `Too far for ${s.modes[mode].label}`, availableModes: modesForKm(km, s).map((m) => m.id).join(',') })
+  }
+  if (cat.kind !== 'service' && !modeFitsClass(mode, table.weightClass, s)) {
+    throw invalid(`${s.modes[mode].label} cannot carry a ${table.weightClass} load`, { mode: 'Too heavy for this vehicle', availableModes: table.vehicles.filter((v) => v.ok).map((v) => v.mode).join(',') })
+  }
+  const out = quote({ ...base, mode, from, to: b.to, provider: prov, rush: b.rush, km, items }, s)
+  res.json({
+    ...out, mode, rush: b.rush, express, itemsTotal, availableModes: modesForKm(out.km, s).map((m) => m.id),
+    vehicles: table.vehicles, recommendedMode: table.recommendedMode, recommendedReason: table.recommendedReason,
+    approximate: rd.approximate, distanceSource: rd.approximate ? 'estimate' : 'road',
+  })
 }))
 
 export default r

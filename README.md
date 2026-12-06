@@ -42,3 +42,10 @@ Server on Railway (Postgres plugin, volume at `UPLOAD_DIR`), env vars from `serv
 - Live streaming is WebRTC peer-to-peer (small audiences) or an external embed URL.
 - OSRM public servers are for development; use a paid routing provider in production.
 - Prisma was replaced by plain `pg` + SQL migrations (Prisma binaries were blocked in the build sandbox).
+
+## v0.7 — "small upgrade" batch
+- **Money flow**: shops save paybill/till/phone; admin chooses escrow (platform collects, shop paid at rider pickup, custom-shop budget + receipt + reimbursement) or shop-choice direct mode (customer pays shop; platform charges delivery + service fee only). Riders can request pay; payouts debit wallets; B2C (mock) supported. Admin → Settings → Payments holds encrypted M-Pesa credentials with Test connection / KES 1 test STK. See `docs/API.md` "Payments & money flow".
+- **Riders**: multiple vehicles + plates, pick active vehicle when going online; plate shown to customer. Admin "Rider ops & costs" report (fuel, labour, maintenance, margin, CSV).
+- **Customer**: real road routes (`/route`, OSRM with fallback), fee by road distance + items + vehicle with per-vehicle table and recommendation, speed-based two-phase ETA, ~109 Nakuru places picker, richer saved addresses, new categories (Fashion, Tech & electronics, Business errands), sticky condensing top bar, back navigation in Help/legal, animations, full-screen map, swipeable `/how-it-works`.
+- **Marketing/live**: fixed live camera (host answers viewer offers; STUN/TURN via settings), Marketing Studio (poster, flyer, card, sticker, status, social, tent card with QR; admin + shops), paid shop promotions with admin approval, item media (images/GIF/video), marketing opt-in at sign-up + Me → Offers, broadcasts respect opt-in, stricter admin forms, more settings.
+- **Not verified**: real M-Pesa (STK/B2C), SMS (incl. STOP replies), push, real OSRM/Nominatim, TURN on mobile networks, print dialog, B2B company accounts (roadmap), laundry weighing.

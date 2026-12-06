@@ -114,6 +114,7 @@ assert.equal((await sql('select rider_id from orders where id=$1', [oid]))[0].ri
 assert.equal((await api('POST', `/rider/orders/${oid}/status`, loseS === r1S ? r1U.token : r2U.token, { status: 'picked_up' })).status, 404); ok("loser can't progress job")
 
 assert.equal((await api('POST', `/rider/orders/${oid}/status`, winU.token, { status: 'on_the_way' })).status, 409); ok('cannot skip picked_up')
+const provBefore = await balance(shopU) // goods money is released to the shop at pickup (payments.release.itemsTo)
 await must('POST', `/rider/orders/${oid}/status`, winU.token, { status: 'picked_up' })
 await must('POST', `/rider/orders/${oid}/status`, winU.token, { status: 'on_the_way' })
 await sleep(800)
@@ -130,7 +131,7 @@ assert.equal(bad.status, 422); assert.equal((await sql('select status from order
 bad = await api('POST', `/orders/${oid}/deliver`, winU.token, {}); assert.equal(bad.status, 422)
 ok('wrong / missing handover code -> 422, order unchanged')
 assert.equal((await api('POST', `/orders/${oid}/deliver`, cust.token, { code: order.handoverCode })).status, 403); ok('customer cannot self-deliver')
-const provBefore = await balance(shopU), ridBefore = await balance(winU)
+const ridBefore = await balance(winU)
 o = await must('POST', `/orders/${oid}/deliver`, winU.token, { code: order.handoverCode })
 assert.equal(o.status, 'delivered')
 const gross = 1000, pComm = Math.round(gross * 0.15)

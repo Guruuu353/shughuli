@@ -8,6 +8,9 @@ import { quote, modesForKm, roadKmS } from '../lib/pricing.js'
 import { orderCode, handoverCode } from '../lib/ids.js'
 import { normalizePhone } from '../lib/phone.js'
 import { audit } from '../lib/audit.js'
+import { collectModeFor, confirmShopPayment } from '../lib/payflow.js'
+import { notify } from '../lib/notify.js'
+import { randomInt } from 'node:crypto'
 import {
   loadOrder, listOrders, orderEvents, shapeOrder, viewerOf, accessOrder, getMyProvider, placeOrder, payNewOrder, cancelOrder, createReturnLeg,
   providerAccept, providerReject, providerReady, providerStart, serviceComplete, riderProgress, emitUpdate, ACTIVE,
@@ -34,7 +37,7 @@ const createSchema = z.object({
   notes: z.string().trim().max(1000).optional(), rideNotes: z.string().trim().max(500).optional(), subs: z.string().trim().max(60).optional(),
   when: z.union([z.string().max(30), z.object({ day: z.string().max(30).default('asap'), slot: z.string().max(30).optional() })]).default('asap'),
   rush: z.boolean().default(false),
-  payMethod: z.enum(['mpesa', 'cash', 'wallet']), phone: z.string().optional(),
+  payMethod: z.enum(['mpesa', 'cash', 'wallet']), phone: z.string().optional(), mpesaCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{10}$/, 'M-Pesa codes are 10 letters/digits').optional(),
   laundry: z.object({ speed: z.enum(['standard', 'express']).default('standard'), returnMode: z.enum(['auto', 'later', 'self']).default('auto'), returnTo: place.optional() }).optional(),
 })
 
@@ -95,10 +98,14 @@ r.post('/', wrap(async (req, res) => {
   }
   const base = isService ? { kind: 'service', servicePrice: itemsTotal, budget: 0 }
     : isLaundry ? { kind: 'errand', servicePrice: itemsTotal, budget: 0 } : { kind: 'errand', servicePrice: 0, budget: itemsTotal }
-  const qt = { ...quote({ ...base, mode: b.mode, from, to: dropoff, provider: provider && { lat: provider.lat, lng: provider.lng }, rush: b.rush }, s), express }
+  const qt = { ...quote({ ...base, mode: b.mode, from, to: dropoff, provider: provider && { lat: provider.lat, lng: provider.lng }, rush: b.rush, items: { count: lines.reduce((n, l) => n + l.qty, 0) + extras.reduce((n, e) => n + e.qty, 0), catId: cat.id } }, s), express }
   const when = typeof b.when === 'string' ? { day: b.when } : b.when
   const shop = provider ? { id: provider.id, name: provider.businessName, areaId: provider.areaId, lat: provider.lat, lng: provider.lng, custom: false }
     : b.customShop ? { ...b.customShop, custom: true } : null
+  // direct payment: the shop collects the goods money on its own paybill/till; the platform only charges delivery + service fee
+  const direct = !!provider && !isService && !isLaundry && (qt.budget || 0) > 0 && collectModeFor(provider, s) === 'direct'
+  const total = direct ? qt.total - qt.budget : qt.total
+  const pickupCode = String(randomInt(1000, 10000))
   const laundry = isLaundry ? { speed: b.laundry?.speed || 'standard', returnMode: b.laundry?.returnMode || 'auto', returnTo: b.laundry?.returnTo || pickup, stage: 'pickup', readyAt: null, returnOrderId: null } : null
 
   let id
@@ -108,11 +115,11 @@ r.post('/', wrap(async (req, res) => {
       await tx(async (t) => {
         await t.one(
           `insert into orders(id, customer_id, category_id, provider_id, mode, status, shop, pickup, dropoff, lines, extras, items_total, notes, ride_notes, subs,
-             when_day, when_slot, rush, quote, total, pay_method, pay_status, handover_code, laundry, route_km)
-           values ($1,$2,$3,$4,$5,'pending_payment',$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,$20,'pending',$21,$22::jsonb,$23) returning id`,
+             when_day, when_slot, rush, quote, total, pay_method, pay_status, handover_code, laundry, route_km, payment_mode, items_paid_to, direct_items, pickup_code, mpesa_code, direct_paid_at)
+           values ($1,$2,$3,$4,$5,'pending_payment',$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,$20,'pending',$21,$22::jsonb,$23,$24,$25,$26,$27,$28,$29) returning id`,
           [code, req.user.id, cat.id, provider?.id || null, b.mode, JSON.stringify(shop), JSON.stringify(pickup), JSON.stringify(dropoff), JSON.stringify(lines), JSON.stringify(extras),
-            itemsTotal, b.notes || null, b.rideNotes || null, b.subs || null, when.day, when.slot || null, b.rush, JSON.stringify(qt), qt.total, b.payMethod, handoverCode(),
-            laundry ? JSON.stringify(laundry) : null, qt.km])
+            itemsTotal, b.notes || null, b.rideNotes || null, b.subs || null, when.day, when.slot || null, b.rush, JSON.stringify(qt), total, b.payMethod, handoverCode(),
+            laundry ? JSON.stringify(laundry) : null, qt.km, direct ? 'direct' : 'platform', direct ? 'shop' : 'platform', direct ? qt.budget : 0, pickupCode, direct ? b.mpesaCode || null : null, direct && b.mpesaCode ? new Date() : null])
         await t.one(`insert into order_events(order_id, status, actor_id, note) values ($1,'pending_payment',$2,'Order created') returning id`, [code, req.user.id])
       })
       id = code
@@ -120,8 +127,8 @@ r.post('/', wrap(async (req, res) => {
   }
   if (!id) throw conflict('Could not create the order, please try again')
 
-  const pay = await payNewOrder(id, { method: b.payMethod, userId: req.user.id, phone, total: qt.total })
-  await audit(req, 'order.create', 'order', id, { total: qt.total, payMethod: b.payMethod })
+  const pay = await payNewOrder(id, { method: b.payMethod, userId: req.user.id, phone, total })
+  await audit(req, 'order.create', 'order', id, { total, payMethod: b.payMethod, paymentMode: direct ? 'direct' : 'platform' })
   const o = await loadOrder(id)
   res.status(201).json({ ...shapeOrder(o, viewerOf(req.user), await orderEvents(id)), payment: pay.payment ? { id: pay.payment.id, status: pay.payment.status, amount: pay.payment.amount, phone: pay.payment.phone } : null, paymentError: pay.error || null })
 }))
@@ -216,6 +223,21 @@ r.post('/:id/accept', providerAct((o, req) => providerAccept(o, req.user)))
 r.post('/:id/reject', providerAct((o, req) => providerReject(o, req.user, parse(z.object({ reason: z.string().trim().max(200).optional() }), req.body).reason)))
 r.post('/:id/ready', providerAct((o, req) => providerReady(o, req.user)))
 r.post('/:id/start', providerAct((o, req) => providerStart(o, req.user)))
+r.post('/:id/confirm-payment', providerAct((o, req) => confirmShopPayment(o, req.user, parse(z.object({ mpesaCode: z.string().trim().toUpperCase().optional() }), req.body))))
+
+// customer: "I have paid the shop directly" with the M-Pesa confirmation code
+r.post('/:id/direct-paid', wrap(async (req, res) => {
+  const b = parse(z.object({ mpesaCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{10}$/, 'M-Pesa codes are 10 letters/digits') }), req.body)
+  const { order, viewer } = await accessOrder(req.user, req.params.id)
+  if (order.customerId !== req.user.id) throw forbidden('Only the customer can do this')
+  if (order.paymentMode !== 'direct') throw conflict('This order is paid through Shughuli')
+  if (['cancelled', 'delivered'].includes(order.status)) throw conflict('This order is already ' + order.status)
+  if (order.shopPaymentConfirmedAt) throw conflict('The shop already confirmed your payment')
+  await one(`update orders set mpesa_code = $2, direct_paid_at = now(), updated_at = now() where id = $1 returning id`, [order.id, b.mpesaCode])
+  if (order.providerUserId) await notify(order.providerUserId, { type: 'payment', title: `Customer paid you directly (${order.id})`, body: `M-Pesa code ${b.mpesaCode}. Confirm once you see the money.`, data: { orderId: order.id } })
+  await emitUpdate(order.id, { silent: true })
+  res.json(shapeOrder(await loadOrder(order.id), viewer, await orderEvents(order.id)))
+}))
 
 // ---- delivery with handover code: assigned rider, or the provider for at-customer services ----
 r.post('/:id/deliver', wrap(async (req, res) => {

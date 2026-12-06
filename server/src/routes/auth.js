@@ -12,6 +12,7 @@ import { sendSms } from '../lib/sms.js'
 import { audit } from '../lib/audit.js'
 import { publicUser } from '../middleware/auth.js'
 import { getSettings } from '../settings.js'
+import { marketingSchema, marketingFields } from '../lib/consent.js'
 
 export const mount = '/auth'
 const r = Router()
@@ -40,6 +41,7 @@ const registerSchema = z.object({
   email: z.string().trim().toLowerCase().email('Enter a valid email').max(120).optional().or(z.literal('').transform(() => undefined)),
   referral: z.string().trim().max(40).optional(),
   marketingOptIn: z.boolean().optional(),
+  marketing: marketingSchema.optional(),   // {optIn, channels:{push,sms,whatsapp,email}} (preferred over marketingOptIn)
   consents: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
 })
 
@@ -64,13 +66,19 @@ r.post('/register', registerLimit, wrap(async (req, res) => {
   if (await one('select 1 as x from users where phone = $1', [b.phone])) throw conflict('That phone number is already registered', { phone: 'Already registered. Try signing in.' })
   if (b.email && await one('select 1 as x from users where email = $1', [b.email])) throw conflict('That email is already registered', { email: 'Already registered' })
 
+  const mk = marketingFields(b.marketing ?? { optIn: !!b.marketingOptIn })
   const hash = await hashPassword(b.password)
   const termsVersion = bySlug.get('terms-of-service')?.version ?? null
   const user = await tx(async ({ one: o, exec: e }) => {
     const u = await o(
       `insert into users(name, phone, email, password_hash, terms_version, marketing_opt_in, last_login_at)
        values ($1,$2,$3,$4,$5,$6, now()) returning *`,
-      [b.name, b.phone, b.email || null, hash, termsVersion, !!b.marketingOptIn])
+      [b.name, b.phone, b.email || null, hash, termsVersion, mk.optIn])
+    if (mk.optIn || b.marketing) {
+      const u2 = await o(`update users set marketing_channels = $2::jsonb, marketing_consent_at = now(), marketing_consent_source = 'register' where id = $1 returning *`, [u.id, JSON.stringify(mk.channels)])
+      Object.assign(u, u2)
+      await e('insert into consents(user_id, doc_slug, version, ip, source, meta) values ($1,$2,$3,$4,$5,$6::jsonb)', [u.id, mk.optIn ? 'marketing-optin' : 'marketing-optout', 1, req.ip || null, 'register', JSON.stringify({ channels: mk.channels })])
+    }
     for (const slug of new Set(b.consents)) {
       await e('insert into consents(user_id, doc_slug, version, ip) values ($1,$2,$3,$4)', [u.id, slug, bySlug.get(slug).version, req.ip || null])
     }

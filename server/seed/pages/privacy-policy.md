@@ -55,3 +55,6 @@ If you are not happy with how we handle your data, contact us first. You may als
 
 ## 11. Changes
 We will tell you in the app if we make important changes to this policy.
+
+## Marketing messages
+We send promotional messages (app notifications, SMS, WhatsApp, email) only if you opt in. The choice is optional, unticked by default and can be changed any time under Me > Privacy and marketing or by replying STOP to an SMS. We keep a record of when, where and for which channels you agreed. Order updates and security messages are not marketing and are always sent. See the help page "How we use marketing messages".

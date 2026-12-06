@@ -6,6 +6,7 @@ import { useAuth, useConfig } from '../auth/AuthProvider'
 import { usePartner } from './ctx'
 import { errMsg, store, useToast, money, when } from './lib'
 import { Empty, ErrorBox, Loading, Progress } from './ui'
+import { PayExplainer, SecPayment, validatePayment, validateVehicles } from './payments'
 import { TYPES, completeness, emptyForm, fromProvider, isRiderType, toPayload, catsFor, SecBasics, SecDetails, SecDocs, SecHours, SecLocation, SecMedia, SecPayout, SecVehicle, StarterList, DOCS } from './forms'
 
 export function Landing() {
@@ -66,7 +67,7 @@ export function StatusScreen() {
 
 const stepsFor = (type) => (isRiderType(type)
   ? ['About you', type === 'mover' ? 'Vehicle & rates' : 'Vehicle', 'Documents', 'Payout', 'Review']
-  : ['Basics', 'What you offer', 'Location', 'Hours', 'Price list', 'Documents & payout', 'Review'])
+  : ['Basics', 'What you offer', 'Location', 'Hours', 'Price list', 'Payments', 'Documents & payout', 'Review'])
 
 function validate(f, step, label, cfg) {
   const e = {}
@@ -84,13 +85,9 @@ function validate(f, step, label, cfg) {
     if (f.lat == null) e.lat = 'Pin your location on the map'
   }
   if (label.startsWith('Vehicle')) {
-    const modes = f.vehicle.modes
-    if (!modes.length) e['vehicle.modes'] = 'Choose how you travel'
-    const motor = modes.some((m) => ['boda', 'tuktuk', 'pickup', 'canter'].includes(m))
-    if (motor && !f.vehicle.plate) e['vehicle.plate'] = 'Number plate is required'
-    if (motor && !(f.vehicle.licenceNo || f.documents.licenceNo)) e['vehicle.licenceNo'] = 'Driving licence number is required'
-    if (f.type === 'mover' && !(Number(f.vehicle.capacityKg) > 0)) e['vehicle.capacityKg'] = 'Load capacity (kg) is required'
+    Object.assign(e, validateVehicles(f.vehicles || [], f.type))
   }
+  if (label === 'Payments') Object.assign(e, validatePayment(f.payment))
   if (label === 'Documents' || label === 'Documents & payout') {
     if (rid ? !f.documents.idNumber : !(f.documents.idNumber || f.documents.permitNo || f.docs.permit)) e['documents.idNumber'] = rid ? 'National ID number is required' : 'Provide an ID or business permit number'
     if (rid && !(f.docs.idFront && f.docs.selfie)) e.docs = 'Upload your ID (front) and a selfie'
@@ -114,7 +111,7 @@ export function Wizard() {
   const draftKey = 'partner.draft.' + type + '.' + user?.id
   const [f, setF] = useState(() => {
     if (provider && provider.type === type && ['rejected', 'draft'].includes(provider.status)) return fromProvider(provider, user)
-    return store.get(draftKey, null) || emptyForm(type, user)
+    const d = store.get(draftKey, null); return d ? { ...emptyForm(type, user), ...d } : emptyForm(type, user)
   })
   const [step, setStep] = useState(0)
   const [err, setErr] = useState({})
@@ -172,9 +169,10 @@ export function Wizard() {
             {starterCats.length ? <StarterList cats={starterCats} rows={f.starter} setRows={(starter) => set({ starter })} /> : <p className="muted">Pick your categories in the previous step to get suggestions, or skip and add items later.</p>}
           </>
         )}
+        {label === 'Payments' && <SecPayment f={f} set={set} err={err} />}
         {label.startsWith('Vehicle') && <><SecVehicle f={f} set={set} cfg={cfg} err={err} /><SecDetails f={f} set={set} /></>}
         {label === 'Documents' && <SecDocs f={f} set={set} err={err} />}
-        {label === 'Payout' && <SecPayout f={f} set={set} err={err} />}
+        {label === 'Payout' && <><SecPayout f={f} set={set} err={err} /><PayExplainer rider /></>}
         {label === 'Documents & payout' && <><SecDocs f={f} set={set} err={err} /><hr /><SecPayout f={f} set={set} err={err} /></>}
         {label === 'Review' && (
           <>
@@ -182,7 +180,8 @@ export function Wizard() {
             <dl className="pt-dl">
               <dt>Name</dt><dd>{f.businessName}</dd><dt>Phone</dt><dd>{f.phone}</dd>
               {!isRiderType(type) && <><dt>Area</dt><dd>{(areas.data || []).find((a) => a.id === f.areaId)?.name || '-'} · {f.address}</dd><dt>Categories</dt><dd>{f.categories.join(', ') || '-'}</dd><dt>Price list</dt><dd>{f.starter.length} items</dd></>}
-              {isRiderType(type) && <><dt>Vehicle</dt><dd>{f.vehicle.modes.join(', ')} {f.vehicle.plate}</dd></>}
+              {isRiderType(type) && <><dt>Vehicles</dt><dd>{(f.vehicles || []).map((v) => `${v.mode} ${v.plate || ''}`.trim()).join(' · ')}</dd></>}
+              {!isRiderType(type) && <><dt>Goods payments</dt><dd>{f.payment.collectMode === 'self' ? 'Direct to my paybill/till' : 'Through Shughuli'}</dd></>}
               <dt>Payout</dt><dd>M-Pesa {f.payout.phone}</dd>
               <dt>Documents</dt><dd>{Object.values(f.docs).filter(Boolean).length} uploaded</dd>
             </dl>

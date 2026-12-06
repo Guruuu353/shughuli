@@ -1,0 +1,152 @@
+import QRCode from 'qrcode'
+
+// Printable / shareable marketing assets, built as SVG strings (sizes in design px) and rasterised client-side.
+export const FORMATS = {
+  poster: { label: 'A4 poster', w: 1240, h: 1754, mm: [210, 297], kind: 'portrait' },
+  flyer: { label: 'A5 flyer', w: 874, h: 1240, mm: [148, 210], kind: 'portrait' },
+  card: { label: 'Business card 90x55 mm', w: 1063, h: 650, mm: [90, 55], kind: 'card' },
+  sticker: { label: 'Square sticker 100 mm + QR', w: 1181, h: 1181, mm: [100, 100], kind: 'sticker' },
+  status: { label: 'WhatsApp status 1080x1920', w: 1080, h: 1920, mm: null, kind: 'portrait' },
+  social: { label: 'Social square 1080x1080', w: 1080, h: 1080, mm: null, kind: 'square' },
+  tent: { label: 'Counter tent card (A4, fold in half)', w: 1240, h: 1754, mm: [210, 297], kind: 'tent' },
+}
+// Brand-safe presets (Shughuli green #0B6B4B, amber #F5A524)
+export const PRESETS = {
+  green: { label: 'Shughuli green', bg: '#0B6B4B', fg: '#FFFFFF', accent: '#F5A524', panel: '#FFFFFF', panelFg: '#0B3D2C', qr: '#0B3D2C' },
+  amber: { label: 'Sunny amber', bg: '#F5A524', fg: '#2A1B00', accent: '#0B6B4B', panel: '#FFFFFF', panelFg: '#2A1B00', qr: '#0B3D2C' },
+  cream: { label: 'Clean white', bg: '#FFFBF2', fg: '#0B3D2C', accent: '#0B6B4B', panel: '#FFFFFF', panelFg: '#0B3D2C', qr: '#0B3D2C' },
+  dark: { label: 'Night green', bg: '#06241A', fg: '#FFFFFF', accent: '#F5A524', panel: '#FFFFFF', panelFg: '#06241A', qr: '#06241A' },
+}
+export const T = {
+  en: { tagline: "Nakuru's errands, sorted", steps: ['Choose errand', 'Pay', 'Track'], scan: 'Scan to order', call: 'Call / WhatsApp', services: ['Laundry', 'Groceries', 'Gas & water', 'Hardware', 'Pharmacy', 'Parcels', 'Movers', 'Cleaning & fundis'], shopHead: 'Order from us on Shughuli', shopSub: 'Delivered to your door in Nakuru', topItems: 'Popular with customers', howTo: 'How it works', orderVia: 'Order via Shughuli', appHead: "Nakuru's errands, sorted", appSub: 'Laundry, shopping, gas, fundis and more, delivered by riders you can track.' },
+  sw: { tagline: 'Shughuli za Nakuru, zimeisha', steps: ['Chagua shughuli', 'Lipa', 'Fuatilia'], scan: 'Skani kuagiza', call: 'Piga / WhatsApp', services: ['Ufuaji nguo', 'Mboga na vyakula', 'Gesi na maji', 'Vifaa vya ujenzi', 'Dawa', 'Vifurushi', 'Usafirishaji', 'Usafi na mafundi'], shopHead: 'Agiza kwetu kupitia Shughuli', shopSub: 'Tunaleta mpaka mlangoni kwako Nakuru', topItems: 'Zinazopendwa zaidi', howTo: 'Jinsi inavyofanya kazi', orderVia: 'Agiza kupitia Shughuli', appHead: 'Shughuli za Nakuru, zimeisha', appSub: 'Ufuaji, ununuzi, gesi, mafundi na zaidi, kwa wasafirishaji unaoweza kufuatilia.' },
+}
+export const defaults = (mode, lang, { name = 'Shughuli', phone = '', url = '' } = {}) => ({
+  headline: mode === 'shop' ? T[lang].shopHead : T[lang].appHead, subline: mode === 'shop' ? T[lang].shopSub : T[lang].appSub, phone, url, preset: 'green', lang,
+})
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+export function wrap(text, max) {
+  const out = []; let line = ''
+  for (const w of String(text || '').split(/\s+/).filter(Boolean)) {
+    if ((line + ' ' + w).trim().length > max && line) { out.push(line); line = w } else line = (line + ' ' + w).trim()
+  }
+  if (line) out.push(line)
+  return out
+}
+const lines = (arr, x, y, size, lh, attrs = '') => arr.map((l, i) => `<text x="${x}" y="${y + i * lh}" font-size="${size}" ${attrs}>${esc(l)}</text>`).join('')
+export const shortUrl = (u) => { const t = String(u || '').replace(/^https?:\/\//, ''); return t.length > 34 ? t.slice(0, 31) + '…' : t }
+const kes = (n) => 'KES ' + Number(n).toLocaleString('en-KE')
+
+export async function qrDataUrl(text, dark = '#0B3D2C') {
+  return QRCode.toDataURL(text, { margin: 1, width: 600, errorCorrectionLevel: 'M', color: { dark, light: '#FFFFFF' } })
+}
+// Fetch an image and return a data URL so it survives SVG->canvas rendering. Returns null when it cannot be read.
+export async function toDataUrl(src) {
+  if (!src) return null
+  try {
+    const r = await fetch(src, { mode: 'cors' }); if (!r.ok) return null
+    const b = await r.blob()
+    return await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(b) })
+  } catch { return null }
+}
+
+function brandMark(c, x, y, s, p) {
+  if (c.logo) return `<clipPath id="lg"><circle cx="${x + s / 2}" cy="${y + s / 2}" r="${s / 2}"/></clipPath><circle cx="${x + s / 2}" cy="${y + s / 2}" r="${s / 2}" fill="#fff"/><image href="${c.logo}" x="${x}" y="${y}" width="${s}" height="${s}" preserveAspectRatio="xMidYMid slice" clip-path="url(#lg)"/>`
+  return `<circle cx="${x + s / 2}" cy="${y + s / 2}" r="${s / 2}" fill="${p.accent}"/><text x="${x + s / 2}" y="${y + s * 0.68}" font-size="${s * 0.58}" font-weight="800" text-anchor="middle" fill="${p.bg === '#F5A524' ? '#fff' : p.bg}">${esc((c.name || 'S')[0].toUpperCase())}</text>`
+}
+const qrBox = (c, x, y, s, p) => `<rect x="${x}" y="${y}" width="${s}" height="${s}" rx="${s * 0.07}" fill="#fff"/>${c.qr ? `<image href="${c.qr}" x="${x + s * 0.06}" y="${y + s * 0.06}" width="${s * 0.88}" height="${s * 0.88}"/>` : ''}`
+
+// Body block (services+steps for the app, popular items for a shop) rendered inside a column.
+function body(c, p, x, y, w, u, t) {
+  let o = ''
+  if (c.mode === 'shop') {
+    const items = (c.items || []).slice(0, 5)
+    if (!items.length) return { svg: '', h: 0 }
+    o += `<text x="${x}" y="${y}" font-size="${30 * u}" font-weight="800" fill="${p.accent}">${esc(t.topItems)}</text>`
+    items.forEach((it, i) => {
+      const yy = y + 56 * u + i * 54 * u
+      o += `<text x="${x}" y="${yy}" font-size="${34 * u}" fill="${p.fg}">${esc(wrap(it.name, 26)[0])}</text><text x="${x + w}" y="${yy}" font-size="${34 * u}" font-weight="800" text-anchor="end" fill="${p.accent}">${it.price != null ? esc(kes(it.price)) : ''}</text><line x1="${x}" x2="${x + w}" y1="${yy + 14 * u}" y2="${yy + 14 * u}" stroke="${p.fg}" stroke-opacity=".18"/>`
+    })
+    return { svg: o, h: 56 * u + items.length * 54 * u }
+  }
+  const sv = t.services, colW = w / 2
+  sv.forEach((s, i) => { const cx = x + (i % 2) * colW, cy = y + Math.floor(i / 2) * 58 * u
+    o += `<circle cx="${cx + 12 * u}" cy="${cy - 10 * u}" r="${9 * u}" fill="${p.accent}"/><text x="${cx + 34 * u}" y="${cy}" font-size="${34 * u}" font-weight="600" fill="${p.fg}">${esc(s)}</text>` })
+  const sh = Math.ceil(sv.length / 2) * 58 * u
+  const y2 = y + sh + 50 * u
+  t.steps.forEach((s, i) => { const cx = x + i * (w / 3)
+    o += `<circle cx="${cx + 30 * u}" cy="${y2}" r="${28 * u}" fill="${p.accent}"/><text x="${cx + 30 * u}" y="${y2 + 12 * u}" font-size="${34 * u}" font-weight="800" text-anchor="middle" fill="${p.bg === '#F5A524' ? '#fff' : p.bg}">${i + 1}</text>${lines(wrap(s, 11), cx + 70 * u, y2 - 2 * u, 25 * u, 30 * u, `font-weight="700" fill="${p.fg}"`)}` })
+  return { svg: o, h: sh + 100 * u }
+}
+
+function footer(c, p, x, y, w, qs, u, t) {
+  const tx = x + qs + 56 * u, room = w - qs - 84 * u
+  const us = Math.min(30 * u, room / (shortUrl(c.url).length * 0.56))
+  return `<rect x="${x}" y="${y}" width="${w}" height="${qs + 56 * u}" rx="${28 * u}" fill="${p.panel}" fill-opacity=".12"/>${qrBox(c, x + 28 * u, y + 28 * u, qs, p)}
+  <text x="${tx}" y="${y + 28 * u + qs * 0.3}" font-size="${Math.min(46 * u, room / (t.scan.length * 0.56))}" font-weight="800" fill="${p.accent}">${esc(t.scan)}</text>
+  <text x="${tx}" y="${y + 28 * u + qs * 0.52}" font-size="${us}" font-weight="600" fill="${p.fg}">${esc(shortUrl(c.url))}</text>
+  ${c.phone ? `<text x="${tx}" y="${y + 28 * u + qs * 0.82}" font-size="${Math.min(46 * u, room / (c.phone.length * 0.62))}" font-weight="800" fill="${p.fg}">${esc(c.phone)}</text>` : ''}`
+}
+
+export function renderSvg(fmtId, c) {
+  const f = FORMATS[fmtId], p = PRESETS[c.preset] || PRESETS.green, t = T[c.lang] || T.en
+  const W = f.w, H = f.h
+  const head = (x, w, y, size, u2) => { const ls = wrap(c.headline, Math.floor(w / (size * 0.52))); return { svg: lines(ls, x, y, size, size * 1.1, `font-weight="900" fill="${p.fg}"`), h: ls.length * size * 1.1 } }
+  const open = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Helvetica, Arial, sans-serif"><rect width="${W}" height="${H}" fill="${p.bg}"/>`
+  let o = open
+  if (f.kind === 'portrait' || f.kind === 'tent') {
+    const render = (ox, oy, w, h, flip) => {
+      const u = w / 1000, m = (f.kind === 'tent' ? 50 : 70) * u, cw = w - 2 * m
+      let s = `<g transform="${flip ? `rotate(180 ${ox + w / 2} ${oy + h / 2})` : ''}">`
+      s += brandMark(c, ox + m, oy + m, 96 * u, p) + `<text x="${ox + m + 120 * u}" y="${oy + m + 62 * u}" font-size="${44 * u}" font-weight="800" fill="${p.fg}">${esc(c.name)}</text>`
+      const tent = f.kind === 'tent', hs = tent ? 74 * u : 96 * u, hy = oy + m + (tent ? 170 : 200) * u, hd = head(ox + m, cw, hy, hs)
+      s += hd.svg
+      let y = hy + hd.h - hs * 0.4
+      if (c.subline && !tent) { const sl = wrap(c.subline, Math.floor(cw / (17 * u))); s += lines(sl, ox + m, y + 20 * u, 32 * u, 44 * u, `fill="${p.fg}" fill-opacity=".9"`); y += sl.length * 44 * u + 50 * u }
+      if (f.kind !== 'tent') { const b = body(c, p, ox + m, y + 30 * u, cw, u, t); s += b.svg }
+      const qs = (tent ? 190 : 230) * u
+      s += footer(c, p, ox + m, oy + h - m - qs - 56 * u, cw, qs, u, t)
+      return s + '</g>'
+    }
+    if (f.kind === 'tent') { o += render(0, 0, W, H / 2, true) + render(0, H / 2, W, H / 2, false) + `<line x1="0" x2="${W}" y1="${H / 2}" y2="${H / 2}" stroke="${p.fg}" stroke-opacity=".5" stroke-dasharray="12 10"/><text x="${W / 2}" y="${H / 2 - 8}" font-size="22" text-anchor="middle" fill="${p.fg}" fill-opacity=".7">fold here</text>` }
+    else o += render(0, 0, W, H, false)
+  } else if (f.kind === 'square' || f.kind === 'sticker') {
+    const u = W / 1000, m = 60 * u, cw = W - 2 * m
+    if (f.kind === 'sticker') {
+      o += `<rect x="${12 * u}" y="${12 * u}" width="${W - 24 * u}" height="${H - 24 * u}" rx="${60 * u}" fill="none" stroke="${p.accent}" stroke-width="${10 * u}"/>`
+      o += `<text x="${W / 2}" y="${150 * u}" font-size="${74 * u}" font-weight="900" text-anchor="middle" fill="${p.fg}">${esc(wrap(t.orderVia, 22)[0])}</text>`
+      const qs = 560 * u; o += qrBox(c, (W - qs) / 2, 200 * u, qs, p)
+      o += `<text x="${W / 2}" y="${850 * u}" font-size="${48 * u}" font-weight="800" text-anchor="middle" fill="${p.accent}">${esc(c.mode === 'shop' ? c.name : t.scan)}</text>`
+      o += `<text x="${W / 2}" y="${910 * u}" font-size="${34 * u}" text-anchor="middle" fill="${p.fg}">${esc(shortUrl(c.url))}</text>`
+      if (c.phone) o += `<text x="${W / 2}" y="${965 * u}" font-size="${38 * u}" font-weight="800" text-anchor="middle" fill="${p.fg}">${esc(c.phone)}</text>`
+    } else {
+      o += brandMark(c, m, m, 100 * u, p) + `<text x="${m + 124 * u}" y="${m + 66 * u}" font-size="${46 * u}" font-weight="800" fill="${p.fg}">${esc(c.name)}</text>`
+      const hd = head(m, cw, m + 220 * u, 96 * u); o += hd.svg
+      let y = m + 220 * u + hd.h + 10 * u
+      if (c.subline) { const sl = wrap(c.subline, 44); o += lines(sl, m, y, 34 * u, 46 * u, `fill="${p.fg}" fill-opacity=".9"`) }
+      const qs = 270 * u; o += footer(c, p, m, H - m - qs - 56 * u, cw, qs, u, t)
+    }
+  } else { // business card (landscape)
+    const u = W / 1000, m = 50 * u
+    o += brandMark(c, m, m, 100 * u, p) + `<text x="${m + 124 * u}" y="${m + 66 * u}" font-size="${50 * u}" font-weight="800" fill="${p.fg}">${esc(wrap(c.name, 22)[0])}</text>`
+    const ls = wrap(c.headline, 17); o += lines(ls, m, 265 * u, 56 * u, 64 * u, `font-weight="900" fill="${p.fg}"`)
+    if (c.phone) o += `<text x="${m}" y="${H - m - 10 * u}" font-size="${44 * u}" font-weight="800" fill="${p.accent}">${esc(c.phone)}</text>`
+    const qs = 330 * u; o += qrBox(c, W - m - qs, (H - qs) / 2, qs, p)
+    o += `<text x="${W - m - qs / 2}" y="${(H + qs) / 2 + 40 * u}" font-size="${28 * u}" font-weight="700" text-anchor="middle" fill="${p.fg}">${esc(t.scan)}</text>`
+  }
+  return o + '</svg>'
+}
+
+export function svgToPngBlob(svg, w, h, scale = 1) {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => {
+      const cv = document.createElement('canvas'); cv.width = w * scale; cv.height = h * scale
+      const cx = cv.getContext('2d'); cx.drawImage(img, 0, 0, cv.width, cv.height)
+      cv.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not create the image'))), 'image/png')
+    }
+    img.onerror = () => reject(new Error('Could not render the design'))
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  })
+}

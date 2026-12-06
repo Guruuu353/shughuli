@@ -2,6 +2,7 @@ import { one, exec } from '../db.js'
 
 // Live rooms: live:{id}. Events (client -> server): live:join {id}, live:leave {id}, live:chat {id,text},
 // live:offer/live:answer/live:ice {id, to?, sdp|candidate} (WebRTC signalling relay; viewer -> host when `to` omitted).
+// live:host-joined {id} tells waiting viewers that the host (re)connected so they can re-offer. Viewer-initiated negotiation: viewer sends live:offer, host answers with live:answer {to}.
 // Server -> client: live:viewers {id,count}, live:message, live:viewer-joined {id,viewerId} (host only), live:ended,
 // live:offer/answer/ice {id, from, ...}.
 const hosts = new Map() // liveId -> host socket id
@@ -25,7 +26,9 @@ export default ({ io, socket, user, rt }) => {
       if (!s || s.status !== 'live') return ack?.({ error: 'not_live' })
       const isHost = !!user && user.id === s.hostUser
       socket.join(room(id)); rooms.add(id)
-      if (isHost) hosts.set(id, socket.id)
+      const hostAlive = (hid) => { const h = hosts.get(hid); return !!h && !!io.sockets.adapter.rooms.get(room(hid))?.has(h) }
+      if (hosts.has(id) && !hostAlive(id)) hosts.delete(id)   // stale entry (e.g. session ended via REST)
+      if (isHost) { hosts.set(id, socket.id); socket.to(room(id)).emit('live:host-joined', { id }) }
       else if (hosts.has(id)) io.to(hosts.get(id)).emit('live:viewer-joined', { id, viewerId: socket.id })
       const count = viewerCount(id)
       await publishCount(id, count)

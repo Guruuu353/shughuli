@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from '../lib/store'
-import { useAuth } from '../auth/AuthProvider'
+import { useAuth, useConfig } from '../auth/AuthProvider'
 import { useInstall, useOnline } from '../lib/hooks'
 import { useMyOrders } from '../lib/useOrders'
 import { api } from '../api/client'
@@ -21,6 +21,8 @@ import Order from '../pages/Order'
 import Track from '../pages/Track'
 import Stations from '../pages/Stations'
 import Wallet from '../pages/Wallet'
+import HowItWorks, { Deck } from '../pages/HowItWorks'
+import { PageView, PageIndex } from '../auth/PageView'
 
 const TABS = [['/', 'home', '🏠'], ['/explore', 'explore', '🧭'], ['/feed', 'feed', '🎬'], ['/orders', 'orders', '🧾'], ['/me', 'me', '👤']]
 
@@ -76,22 +78,13 @@ function LocationReporter() {
 
 function Welcome() {
   const { prefs, set } = useStore()
-  const [i, setI] = useState(0)
   const { pathname } = useLocation()
   if (prefs.welcomed || pathname !== '/') return null
-  const slides = [
-    ['🧭', 'Find anything in Nakuru', 'Laundry, groceries, gas, hardware, fundis and more from trusted local shops.'],
-    ['🏍️', 'A runner does the trip', 'Pick a shop or type your own. Pay with M-Pesa, wallet or cash and watch your runner live.'],
-    ['🔐', 'Safe handover', 'Give the 4-digit code only when you receive your order. Rate every errand.'],
-  ]
   const done = () => set({ welcomed: true })
-  const [e, t, d] = slides[i]
   return (
     <Sheet title="Welcome to Shughuli" onClose={done}>
-      <div className="center pad"><div style={{ fontSize: 56 }} aria-hidden="true">{e}</div><h3>{t}</h3><p className="muted">{d}</p>
-        <div className="dots">{slides.map((_, k) => <i key={k} className={k === i ? 'on' : ''} />)}</div></div>
-      <button className="btn full" onClick={() => (i < 2 ? setI(i + 1) : done())}>{i < 2 ? 'Next' : 'Get started'}</button>
-      <div className="row between"><button className="linkbtn" onClick={done}>Skip</button><Link className="linkbtn" to="/page/how-to-use" onClick={done}>How it works</Link></div>
+      <Deck role="customer" compact onDone={done} onSkip={done} />
+      <div className="row between"><Link className="linkbtn" to="/how-it-works" onClick={done}>Providers & riders: how it works</Link></div>
     </Sheet>
   )
 }
@@ -99,6 +92,7 @@ function Welcome() {
 export default function CustomerApp() {
   const { t, area, gps, lang } = useStore()
   const { user, notifs } = useAuth()
+  const cfg = useConfig()
   const { pathname } = useLocation()
   const nav = useNavigate()
   const online = useOnline()
@@ -106,6 +100,9 @@ export default function CustomerApp() {
   const [pickLoc, setPickLoc] = useState(false)
   const [consent, setConsent] = useState(false)
   const [q, setQ] = useState('')
+  const [scrolled, setScrolled] = useState(false)
+  const [sOpen, setSOpen] = useState(false)
+  useEffect(() => { const f = () => setScrolled(window.scrollY > 24); f(); window.addEventListener('scroll', f, { passive: true }); return () => window.removeEventListener('scroll', f) }, [])
   const { data: active } = useMyOrders('active')
   const nActive = (active || []).length
   const hideNav = pathname.startsWith('/order/') || pathname.startsWith('/live/')
@@ -139,19 +136,22 @@ export default function CustomerApp() {
 
       <div className="main-col">
         {!online && <div className="offline" role="status">You are offline. Showing what we have; actions will fail until you reconnect.</div>}
-        <header className="topbar">
-          <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); nav(`/explore?q=${encodeURIComponent(q)}`) }}>
+        <header className={'topbar ' + (scrolled ? 'condensed' : '')}>
+          <Link to="/" className="tb-logo" aria-label={`${APP.name} home`}><span className="logo">✓</span><b>{APP.name}</b></Link>
+          <button className="chipbtn tb-area" onClick={() => setPickLoc(true)} aria-label="Change area">📍 <span>{gps ? 'My location' : area.name}</span> ▾</button>
+          <form className={'search tb-search ' + (sOpen ? 'open' : '')} role="search" onSubmit={(e) => { e.preventDefault(); setSOpen(false); nav(`/explore?q=${encodeURIComponent(q)}`) }}>
             <span aria-hidden="true">🔎</span><input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('search')} aria-label="Search" />
           </form>
-          <button className="chipbtn" onClick={() => setPickLoc(true)}>📍 {gps ? 'My location' : area.name} ▾</button>
+          <button className="chipbtn tb-sbtn" onClick={() => setSOpen(!sOpen)} aria-label="Search" aria-expanded={sOpen}>🔎</button>
           {user ? (
             <>
-              <Link to="/notifications" className="chipbtn" aria-label={`Notifications, ${notifs.unread} unread`}>🔔{notifs.unread > 0 && <i className="count" style={{ marginLeft: 6 }}>{notifs.unread}</i>}</Link>
-              <Link to="/wallet" className="chipbtn">👛 {money(user.walletBalance)}</Link>
-              <Link to="/me" className="chipbtn">👤 {user.name.split(' ')[0]}</Link>
+              <Link to="/notifications" className="chipbtn tb-bell" aria-label={`Notifications, ${notifs.unread} unread`}>🔔{notifs.unread > 0 && <i className="count">{notifs.unread}</i>}</Link>
+              <Link to="/wallet" className="chipbtn tb-wallet">👛 {money(user.walletBalance)}</Link>
+              <Link to="/me" className="chipbtn tb-me" aria-label="Profile">👤<span> {user.name.split(' ')[0]}</span></Link>
             </>
           ) : <Link to={`/login?next=${encodeURIComponent(pathname)}`} className="chipbtn">{t('signIn')}</Link>}
         </header>
+        {cfg?.app?.maintenance?.enabled && <div className="err-box" role="status" style={{ margin: 8 }}>🛠️ {cfg.app.maintenance.message}</div>}
         <main id="main">
           <Routes>
             <Route path="/" element={<Home onPickLoc={() => setPickLoc(true)} askConsent={() => setConsent(true)} />} />
@@ -161,6 +161,9 @@ export default function CustomerApp() {
             <Route path="/live/:id" element={<LiveView />} />
             <Route path="/p/:id" element={<ProviderPage />} />
             <Route path="/stations" element={<Stations />} />
+            <Route path="/how-it-works" element={<HowItWorks />} />
+            <Route path="/page" element={<PageIndex />} />
+            <Route path="/page/:slug" element={<PageView />} />
             <Route path="/orders" element={<Auth><Orders /></Auth>} />
             <Route path="/order/:catId" element={<Auth><Order /></Auth>} />
             <Route path="/track/:id" element={<Auth><Track /></Auth>} />

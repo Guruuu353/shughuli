@@ -54,7 +54,7 @@ export function LiveView() {
     const startRtc = async () => {
       closePc()
       if (s.transport === 'embed') return
-      const pc = new RTCPeerConnection({ iceServers: ICE })
+      const pc = new RTCPeerConnection({ iceServers: await api.get('/live/ice').then((r) => r.iceServers || r.ice || ICE).catch(() => ICE) })
       pcRef.current = pc
       pc.addTransceiver('video', { direction: 'recvonly' }); pc.addTransceiver('audio', { direction: 'recvonly' })
       pc.ontrack = (e) => { if (video.current && e.streams[0]) { video.current.srcObject = e.streams[0]; setVstate('playing'); video.current.play?.().catch(() => {}) } }

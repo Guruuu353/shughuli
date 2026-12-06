@@ -139,6 +139,23 @@ export const MENUS = {
     'Buy & deliver (enter the amount)': [['Uniform item', 'amount', null], ['School fees / levy', 'amount', null], ['Lunch / snack', 'amount', null]],
     Handover: [['Photo confirmation at handover', 'add-on', 30]],
   }),
+  fashion: mk('fsh', {
+    'Clothes': [['Dress / outfit (as described)', 'each', null], ['Shirt / blouse', 'each', null], ['Trousers / jeans', 'each', null], ['Suit / jacket', 'each', null]],
+    'Shoes & accessories': [['Shoes', 'pair', null], ['Handbag', 'each', null], ['Belt / watch', 'each', null]],
+    'Tailor': [['Alteration / hemming', 'each', 300], ['New outfit pick-up from tailor', 'each', null]],
+    'Thrift (mitumba)': [['Mitumba bale pick', 'each', null]],
+  }),
+  tech: mk('tch', {
+    'Phones & tablets': [['Smartphone', 'each', null], ['Screen protector', 'each', 300], ['Phone case', 'each', 400]],
+    'Computers': [['Laptop', 'each', null], ['Laptop charger', 'each', null], ['Flash disk 64GB', 'each', 900], ['Mouse / keyboard', 'each', null]],
+    'Accessories': [['Charger & cable', 'set', 800], ['Earphones', 'each', 700], ['Power bank', 'each', 1800]],
+    'Repair pick-up & return': [['Repair pick-up and return (device)', 'trip', 0], ['Quoted repair fee (pay on collection)', 'each', null]],
+  }),
+  business: mk('biz', {
+    'Documents': [['Document delivery / signing', 'each', 0], ['Photocopy / printing / binding', 'per set', null], ['Courier to bus-stage', 'each', null]],
+    'Bank & statutory runs': [['Bank deposit / withdrawal run', 'trip', 0], ['KRA submission / PIN / returns', 'each', null], ['County licence / permit fees', 'each', null], ['NTSA / Huduma service', 'each', null]],
+    'Procurement': [['Office supplies purchase', 'each', null], ['Stationery (reams, pens)', 'each', null], ['Quoted goods (pay on receipt)', 'each', null]],
+  }),
   anything: [],
 }
 

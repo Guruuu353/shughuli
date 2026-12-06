@@ -7,6 +7,7 @@ import { quote, modesForKm, roadKmS } from './pricing.js'
 import { orderCode, handoverCode } from './ids.js'
 import { AppError, conflict, forbidden, notFound, invalid } from './errors.js'
 import { initiateStk } from './mpesa.js'
+import { releaseItems, autoPayout } from './payflow.js'
 
 // Order state machine, money movements and dispatch. Used by routes/orders|provider|rider|payments and realtime/orders.
 // placed -> accepted -> ready -> assigned -> picked_up -> on_the_way -> delivered | cancelled   (pending_payment before placed)
@@ -31,7 +32,7 @@ export async function walletMove(run, userId, amount, { kind, orderId = null, pa
 // ---------- loading / shaping ----------
 const ORDER_SELECT = `
   select o.*, cat.kind as cat_kind, cat.name as cat_name, cat.flow_type,
-    p.business_name as provider_name, p.phone as provider_phone, p.user_id as provider_user_id, p.logo_url as provider_logo, p.lat as provider_lat, p.lng as provider_lng,
+    p.business_name as provider_name, p.phone as provider_phone, p.user_id as provider_user_id, p.logo_url as provider_logo, p.payment as provider_payment, p.lat as provider_lat, p.lng as provider_lng,
     r.user_id as rider_user_id, r.last_lat as rider_lat, r.last_lng as rider_lng, r.vehicle as rider_vehicle, r.rating_avg as rider_rating, r.type as rider_type,
     ru.name as rider_name, ru.phone as rider_phone, cu.name as customer_name, cu.phone as customer_phone
   from orders o
@@ -67,10 +68,17 @@ export function shapeOrder(o, v = {}, events) {
     createdAt: o.createdAt, updatedAt: o.updatedAt, acceptedAt: o.acceptedAt, readyAt: o.readyAt, assignedAt: o.assignedAt,
     pickedAt: o.pickedAt, enrouteAt: o.enrouteAt, deliveredAt: o.deliveredAt, cancelledAt: o.cancelledAt,
   }
+  Object.assign(out, {
+    paymentMode: o.paymentMode, itemsPaidTo: o.itemsPaidTo, shopPaymentConfirmedAt: o.shopPaymentConfirmedAt, directPaidAt: o.directPaidAt, directItems: o.directItems,
+    itemsReleasedAt: o.itemsReleasedAt, releasedItems: o.releasedItems, grandTotal: o.total + (o.directItems || 0),
+  })
+  if (isCustomer || isAdmin || isProvider || isRider) out.mpesaCode = o.mpesaCode
+  if ((isCustomer || isAdmin) && o.paymentMode === 'direct') out.directPay = { amount: o.directItems, account: o.id, methods: o.providerPayment?.methods || [], payTo: o.providerName }
+  if (isProvider || isAdmin) out.pickupCode = o.pickupCode
   if (o.providerId) out.provider = { id: o.providerId, name: o.providerName, phone: o.providerPhone, logoUrl: o.providerLogo }
   if (o.riderId) {
-    const veh = o.riderVehicle || {}
-    out.rider = { id: o.riderId, name: o.riderName, phone: o.riderPhone, rating: o.riderRating, vehicle: { plate: veh.plate, makeModel: veh.makeModel, color: veh.color, modes: veh.modes } }
+    const veh = o.vehicleSnap || o.riderVehicle || {}
+    out.rider = { id: o.riderId, name: o.riderName, phone: o.riderPhone, rating: o.riderRating, vehicle: { plate: veh.plate, makeModel: veh.makeModel, color: veh.color, modes: veh.modes || (veh.mode ? [veh.mode] : undefined), mode: veh.mode || veh.modes?.[0] } }
     if (live && (isCustomer || isAdmin) && o.riderLat != null) out.rider.position = { lat: o.riderLat, lng: o.riderLng }
   }
   if (isCustomer || isAdmin) out.handoverCode = o.handoverCode
@@ -367,7 +375,8 @@ export async function cancelOrder(o, { actor, reason, from = CANCEL_FROM, set = 
     })
     need(row, 'This order can no longer be cancelled')
     if (row.payStatus === 'paid' && o.payMethod !== 'cash') {
-      await walletMove(t, o.customerId, row.total, { kind: 'refund', orderId: o.id, note: `Refund for cancelled order ${o.id}` })
+      const back = row.total - (row.releasedItems || 0)
+      if (back > 0) await walletMove(t, o.customerId, back, { kind: 'refund', orderId: o.id, note: `Refund for cancelled order ${o.id}` })
       await t.exec(`update orders set pay_status = 'refunded' where id = $1`, [o.id])
     }
     await t.exec(`update payments set status = 'cancelled', updated_at = now() where order_id = $1 and status in ('initiated','pending')`, [o.id])
@@ -431,7 +440,7 @@ export async function riderAccept(orderId, rider) {
   if (Array.isArray(veh) && veh.length && !veh.includes(o.mode)) throw invalid('Your vehicle cannot take this job', { mode: `Needs ${o.mode}` })
   const busy = await one(`select count(*)::int as n from orders where rider_id = $1 and status = any($2::text[])`, [rider.id, RIDER_ACTIVE])
   if (busy.n >= 2) throw conflict('Finish your current jobs before taking another')
-  const row = await transition(orderId, { from: ['ready'], to: 'assigned', actor: { id: rider.userId }, guard: 'rider_id is null', set: { rider_id: rider.id } })
+  const row = await transition(orderId, { from: ['ready'], to: 'assigned', actor: { id: rider.userId }, guard: 'rider_id is null', set: { rider_id: rider.id, vehicle_snap: rider.vehicle?.plate || rider.vehicle?.modes?.length ? { ...rider.vehicle, mode: rider.vehicle?.modes?.[0] } : null } })
   if (!row) throw conflict('This job was already taken')
   rt.riders('job:taken', { orderId, riderId: rider.id })
   await emitUpdate(orderId)
@@ -457,13 +466,26 @@ export async function checkCode(o, code) {
   }
 }
 
-export async function riderProgress(o, rider, status, { code, actualItemsTotal, receiptUrl, proofUrl, lat, lng }) {
+export async function riderProgress(o, rider, status, { code, actualItemsTotal, receiptUrl, proofUrl, lat, lng, goodsReceived }) {
   const actor = { id: rider.userId }
   if (o.riderId !== rider.id) throw forbidden('This is not your job')
   const s = await getSettings()
   if (status === 'picked_up') {
     if (codeStage(o) === 'picked_up') await checkCode(o, code)
+    else if (o.providerId && o.catKind !== 'service') {
+      // shop pickup: optional confirmation code from the shop, or the rider's own "goods received" tap (see settings.payments.release.pickupCheck)
+      const mode = s.payments.release.pickupCheck
+      if (code && String(code).trim() !== o.pickupCode) throw invalid('That pickup code is not correct', { code: 'Wrong code' })
+      if (mode === 'code' && !code) throw invalid("Enter the shop's pickup code", { code: 'Required' })
+      if (mode === 'either' && !code && goodsReceived !== true) throw invalid("Enter the shop's pickup code or confirm goods received", { code: 'Required' })
+      if (o.paymentMode === 'direct' && !o.shopPaymentConfirmedAt) throw conflict('Wait for the shop to confirm payment before taking the goods')
+    }
     const set = {}
+    if (o.providerId == null && o.catKind !== 'service' && o.payMethod !== 'cash' && s.payments.release.itemsTo === 'pickup_confirmed' && s.payments.release.requireReceiptCustom && (o.quote?.budget || 0) > 0) {
+      if (actualItemsTotal == null) throw invalid('Enter what you actually paid at the shop', { actualItemsTotal: 'Required' })
+      if (!receiptUrl) throw invalid('Upload the shop receipt', { receiptUrl: 'Required' })
+    }
+    set.pickup_confirmed_at = new Date().toISOString()
     if (actualItemsTotal != null) {
       const cap = Math.floor((o.quote?.budget || 0) * (1 + Number(s.orders.maxBudgetOverrunPct || 0) / 100))
       if (o.providerId) throw invalid('Prices are fixed by the provider', { actualItemsTotal: 'Not applicable' })
@@ -473,6 +495,7 @@ export async function riderProgress(o, rider, status, { code, actualItemsTotal, 
     if (receiptUrl) set.receipt_url = receiptUrl
     if (proofUrl) set.proof_url = proofUrl
     need(await transition(o.id, { from: ['assigned'], to: 'picked_up', actor, lat, lng, set }), 'Order is not waiting for pickup')
+    if (codeStage(o) !== 'picked_up') await releaseItems(await loadOrder(o.id)).catch((e) => console.error('[release]', e.message))
   } else if (status === 'on_the_way') {
     need(await transition(o.id, { from: ['picked_up'], to: 'on_the_way', actor, lat, lng }), 'Mark the order picked up first')
   } else if (status === 'delivered') {
@@ -501,6 +524,8 @@ export async function finishDelivery(o, { actor, lat = null, lng = null, from })
     const rider = o.riderId ? await t.one('select id, user_id, tier from providers where id = $1', [o.riderId]) : null
     const prov = o.providerId ? await t.one('select id, user_id, tier from providers where id = $1', [o.providerId]) : null
     const qd = o.quote || {}
+    const rel = await t.one('select items_released_at, payment_mode from orders where id = $1', [o.id])
+    const released = !!rel?.itemsReleasedAt, direct = rel?.paymentMode === 'direct'
     const cash = o.payMethod === 'cash'
     const isService = o.catKind === 'service'
     const isLaundry = !!o.laundry
@@ -508,15 +533,16 @@ export async function finishDelivery(o, { actor, lat = null, lng = null, from })
     if (isService) provGross = (qd.servicePrice || 0) + (qd.delivery || 0) + (qd.night || 0)
     else {
       riderGross = (qd.delivery || 0) + (qd.night || 0)
-      if (prov && o.leg === 'out' && !isLaundry) provGross = qd.budget || 0
+      if (prov && o.leg === 'out' && !isLaundry && !released && !direct) provGross = qd.budget || 0
     }
     const riderComm = rider ? Math.round((riderGross * pct(s, rider.tier)) / 100) : 0
-    const provComm = prov && provGross ? Math.round((provGross * pct(s, prov.tier)) / 100) : 0
+    const directComm = direct && prov && s.payments.collection.directCommission === 'wallet_debit' ? Math.round(((qd.budget || 0) * pct(s, prov.tier)) / 100) : 0
+    const provComm = prov && provGross ? Math.round((provGross * pct(s, prov.tier)) / 100) : directComm
     const riderEarn = rider ? riderGross - riderComm : 0
-    const provEarn = provGross - provComm
+    const provEarn = direct ? 0 : provGross - provComm
     // goods money for provider-less errands: the rider fronts it, unused budget goes back to the customer
     const budget = qd.budget || 0
-    const fronted = !prov && !isService && budget > 0
+    const fronted = !prov && !isService && budget > 0 && !released
     const spent = fronted ? Math.min(budget, o.actualItemsTotal ?? budget) : 0
     const refund = fronted ? budget - spent : 0
     const collected = cash ? o.total - refund : 0
@@ -533,12 +559,13 @@ export async function finishDelivery(o, { actor, lat = null, lng = null, from })
       await walletMove(t, prov.userId, provGross, { kind: 'earning', orderId: o.id, note: isService ? 'Service' : 'Goods sold' })
       if (provComm) await walletMove(t, prov.userId, -provComm, { kind: 'commission', orderId: o.id, note: `${pct(s, prov.tier)}% platform commission`, allowNegative: true })
     }
+    if (directComm) await walletMove(t, prov.userId, -directComm, { kind: 'commission', orderId: o.id, note: `${pct(s, prov.tier)}% commission on direct-paid goods`, allowNegative: true })
     if (cash) {
       const collector = isService ? prov : rider
       const owed = Math.max(0, collected - (isService ? provEarn : riderEarn) - (fronted ? spent : 0))
       if (collector && owed > 0) await t.exec('insert into rider_cash(order_id, provider_id, user_id, amount) values ($1,$2,$3,$4) on conflict (order_id) do nothing', [o.id, collector.id, collector.userId, owed])
     }
-    const platform = riderComm + provComm + (qd.fee || 0)
+    const platform = riderComm + (released ? 0 : provComm) + (qd.fee || 0)
     await t.exec(
       `update orders set rider_earning = $2, provider_earning = provider_earning + $3, platform_fee = platform_fee + $4, cash_collected = $5,
          pay_status = case when pay_status = 'cod' then 'paid' else pay_status end,
@@ -547,9 +574,13 @@ export async function finishDelivery(o, { actor, lat = null, lng = null, from })
     if (rider) await t.exec('update providers set jobs_done = jobs_done + 1 where id = $1', [rider.id])
     if (prov && o.leg === 'out' && !isLaundry) await t.exec('update providers set jobs_done = jobs_done + 1 where id = $1', [prov.id])
     for (const l of o.lines || []) if (l.itemId) await t.exec('update provider_items set sales_count = sales_count + $2 where id = $1', [l.itemId, Math.max(1, Number(l.qty) || 1)])
-    return { riderUser: rider?.userId, provUser: prov?.userId, custRefund: refund }
+    return { riderUser: rider?.userId, provUser: prov?.userId, custRefund: refund, riderProv: rider, riderEarn }
   })
   if (!done) throw conflict('This order is not in a state that can be delivered')
+  if (done.riderProv && done.riderEarn > 0 && o.payMethod !== 'cash' && s.payments.payout.rider === 'instant') {
+    const rp = await one('select * from providers where id = $1', [done.riderProv.id])
+    await autoPayout(rp, done.riderEarn, 'instant')
+  }
   for (const u of [done.riderUser, done.provUser, done.custRefund ? o.customerId : null]) if (u) rt.user(u, 'wallet:update', {})
   if (o.laundry && o.leg === 'out') {
     const prov = o.providerId && (await one('select user_id from providers where id = $1', [o.providerId]))

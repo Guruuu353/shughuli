@@ -1,14 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useStore } from '../lib/store'
 import { useAuth, useConfig } from '../auth/AuthProvider'
 import { useApi, useSocketEvent, useSocketRoom } from '../api/hooks'
+import { DirectPayCard, MoneyBreakdown } from '../components/MoneyFlow'
 import { api } from '../api/client'
 import { STATUS, stepsFor } from '../lib/copy'
 import { haversine, money, fmtDate, waLink } from '../lib/geo'
 import { validPhone } from '../lib/geo'
 import { MODE_SW } from '../config/app'
-import MapView from '../components/MapView'
+import MapPanel from '../components/MapPanel'
+import Celebrate from '../components/Celebrate'
+import { useRoute, nextSpeed } from '../lib/route'
 import PaySheet from '../components/PaySheet'
 import LocPick, { toPlace } from '../components/LocPick'
 import { Avatar, Empty, ErrorBox, Skeleton } from '../components/ui'
@@ -95,20 +98,51 @@ export default function Track() {
   const ID = id.toUpperCase()
   useSocketRoom('order:join', 'order:leave', { id: ID })
   useSocketEvent('order:update', (p) => { if (p.id === ID || p.parentId === ID) reload() })
-  useSocketEvent('rider:pos', (p) => { if (p.orderId === ID) setPos({ lat: p.lat, lng: p.lng, heading: p.heading }) })
+  const lastPing = useRef(null)
+  const [spd, setSpd] = useState(null) // smoothed km/h from successive pings
+  const defKmh = cfg?.speeds?.kmh?.[o?.mode] || cfg?.modes?.[o?.mode]?.speed || 20
+  useSocketEvent('rider:pos', (p) => {
+    if (p.orderId !== ID) return
+    const ping = { lat: p.lat, lng: p.lng, heading: p.heading, at: Date.now() }
+    setSpd((prev) => nextSpeed(prev, ping, lastPing.current, defKmh))
+    lastPing.current = ping
+    setPos(ping)
+  })
+  const [sp, setSp] = useSearchParams()
+  const justPlaced = sp.get('new') === '1'
+  useEffect(() => { if (justPlaced) { const t = setTimeout(() => setSp({}, { replace: true }), 3600); return () => clearTimeout(t) } }, [justPlaced]) // eslint-disable-line
+  const { data: stations } = useApi('/stations')
+  const { data: addrs } = useApi('/me/addresses', undefined, { skip: !user })
   useEffect(() => { if (o?.rider?.position) setPos((p) => p || o.rider.position) }, [o?.rider?.position?.lat, o?.rider?.position?.lng]) // eslint-disable-line
   useEffect(() => { setReviewed(wasReviewed(id)) }, [id])
   // light fallback poll in case the socket is down
   useEffect(() => { const iv = setInterval(() => { if (document.visibilityState === 'visible') reload() }, 20000); return () => clearInterval(iv) }, [id]) // eslint-disable-line
 
-  const markers = useMemo(() => {
+  const live = !!pos && !!o && ['assigned', 'picked_up', 'on_the_way'].includes(o.status)
+  const mode = o?.mode || 'boda'
+  const toShop = !!o && o.status === 'assigned' && o.kind !== 'service' && o.pickup?.lat != null
+  const rtA = useRoute(live && toShop ? pos : null, o?.pickup, mode, { follow: true })      // rider -> shop / pickup
+  const goingHome = live && !toShop
+  const rtB = useRoute(goingHome ? pos : o?.pickup?.lat != null ? o.pickup : null, o?.dropoff, mode, { follow: goingHome }) // (rider|shop) -> you
+  const shownRoutes = useMemo(() => {
+    const r = []
+    if (rtA.points && toShop) r.push({ id: 'to-shop', points: rtA.points, color: '#F5A524', weight: 5 })
+    if (rtB.points) r.push({ id: 'to-you', points: rtB.points, color: '#0B6B4B', weight: 5 })
+    return r
+  }, [rtA.points, rtB.points, toShop])
+  const extra = useMemo(() => {
     if (!o) return []
     const m = []
-    if (o.pickup?.lat != null) m.push({ lat: o.pickup.lat, lng: o.pickup.lng, emoji: '🅰️', label: o.pickup.name })
-    if (o.dropoff?.lat != null) m.push({ lat: o.dropoff.lat, lng: o.dropoff.lng, emoji: '🏠', label: o.dropoff.name })
-    if (pos && ['assigned', 'picked_up', 'on_the_way'].includes(o.status)) m.push({ lat: pos.lat, lng: pos.lng, emoji: cfg?.modes?.[o.mode]?.emoji || '🏍️', label: o.rider?.name || 'Rider', cls: 'runner' })
+    if (o.pickup?.lat != null) m.push({ id: 'pickup', lat: o.pickup.lat, lng: o.pickup.lng, emoji: '🅰️', label: o.pickup.name, info: { title: o.pickup.name || 'Pickup', sub: 'Pickup point', lines: [o.pickup.landmark].filter(Boolean) } })
+    if (o.dropoff?.lat != null) m.push({ id: 'dropoff', lat: o.dropoff.lat, lng: o.dropoff.lng, emoji: '🏠', label: o.dropoff.name, info: { title: o.dropoff.name || 'Delivery', sub: 'Delivery address', lines: [o.dropoff.landmark].filter(Boolean) } })
+    if (live) m.push({ id: 'rider', lat: pos.lat, lng: pos.lng, emoji: cfg?.modes?.[o.mode]?.emoji || '🏍️', label: o.rider?.name || 'Rider', cls: 'runner', smooth: true, info: { title: o.rider?.name || 'Your rider', sub: 'Live position', lines: spd ? [`Moving at about ${Math.round(spd)} km/h`] : [] } })
     return m
-  }, [o, pos, cfg])
+  }, [o, pos, cfg, live, spd])
+  const layers = useMemo(() => [
+    { key: 'route', label: 'Order route', emoji: '🛣️', markers: [], routes: shownRoutes },
+    { key: 'stations', label: 'Shughuli Points', emoji: '🏪', markers: (stations || []).map((s) => ({ id: 'st' + s.id, lat: s.lat, lng: s.lng, emoji: '🏪', label: s.name, fit: false, info: { title: s.name, sub: 'Shughuli Point', lines: [s.address, s.hours].filter(Boolean) } })), on: false },
+    { key: 'addrs', label: 'My addresses', emoji: '🏠', on: false, markers: (addrs || []).map((a) => ({ id: 'ad' + a.id, lat: a.lat, lng: a.lng, emoji: a.kind === 'work' ? '💼' : '🏠', label: a.label, fit: false, info: { title: a.label, sub: [a.building, a.unit && `Unit ${a.unit}`].filter(Boolean).join(' · '), lines: [a.landmark] .filter(Boolean) } })) },
+  ], [shownRoutes, stations, addrs])
 
   if (loading && !o) return <div className="page"><Skeleton h={300} /><Skeleton h={80} n={3} /></div>
   if (error && !o) return <div className="page"><button className="back" onClick={() => nav('/orders')}>← Orders</button>{error.status === 404 || error.status === 403 ? <Empty emoji="🧭" text="We could not find that order on your account." /> : <ErrorBox error={error} onRetry={reload} />}</div>
@@ -119,14 +153,23 @@ export default function Track() {
   const done = o.status === 'delivered'
   const active = !['delivered', 'cancelled'].includes(o.status)
   const ev = (s) => (o.events || []).find((e) => e.status === s)
-  // ETA from the rider's distance, or the quoted ETA
-  let eta = null
-  if (['assigned', 'picked_up', 'on_the_way'].includes(o.status)) {
-    const target = o.status === 'assigned' ? o.pickup : o.dropoff
-    const sp = cfg?.modes?.[o.mode]?.speed || 20
-    if (pos && target?.lat != null) eta = Math.max(1, Math.round((haversine(pos, target) * (cfg?.pricing?.roadFactor || 1.3) / sp) * 60))
-    else if (o.quote?.etaMin) eta = o.quote.etaMin
+  // two-phase ETA: rider -> shop, then shop -> you. Live speed is smoothed from pings and bounded to 0.4x..1.6x of the mode default.
+  const v = Math.min(defKmh * 1.6, Math.max(defKmh * 0.4, spd || defKmh))
+  const dwellShop = cfg?.speeds?.dwellShopMin ?? 6, dwellHand = cfg?.speeds?.dwellHandoverMin ?? 3
+  const mins = (km) => Math.max(1, Math.round((km / v) * 60))
+  const phases = []
+  const kmA = rtA.route?.km, kmB = rtB.route?.km
+  if (live || ['placed', 'accepted', 'ready'].includes(o.status)) {
+    if (o.kind === 'service') {
+      phases.push({ k: 'you', label: 'Provider → you', min: kmB != null ? mins(kmB) : o.quote?.expectedMinutes || o.quote?.etaMin, state: kmB != null && kmB < 0.25 ? 'Arriving now' : null })
+    } else if (toShop) {
+      phases.push({ k: 'shop', label: 'Rider → shop / pickup', min: kmA != null ? mins(kmA) : null, state: kmA != null && kmA < 0.2 ? 'At the pickup' : kmA != null && kmA < 0.6 ? 'Arriving at the shop' : null })
+      phases.push({ k: 'you', label: 'Shop → you', min: kmB != null ? mins(kmB) + dwellShop + dwellHand : null, state: null })
+    } else if (goingHome) {
+      phases.push({ k: 'you', label: 'Shop → you', min: kmB != null ? mins(kmB) + (kmB < 0.25 ? 0 : dwellHand) : null, state: kmB != null && kmB < 0.15 ? 'Rider is at your door' : kmB != null && kmB < 0.5 ? 'Arriving now' : null })
+    }
   }
+  const eta = phases.length ? phases.reduce((a, p) => a + (p.min || 0), 0) || null : o.quote?.expectedMinutes || o.quote?.etaMin || null
   const canCancel = ['pending_payment', 'placed', 'accepted', 'ready'].includes(o.status)
   const label = (s) => STATUS[s]?.[lang === 'sw' ? 'sw' : 'label'] || s
   const contact = o.rider || (o.kind === 'service' ? o.provider : null)
@@ -151,10 +194,19 @@ export default function Track() {
 
       <div className="track-grid">
         <div className="stack">
-          {markers.length > 0 && <MapView height={300} center={markers[0]} fitKey={o.id + (pos ? 'p' : 'n') + markers.length} markers={markers} line={[o.pickup, o.dropoff].filter((x) => x?.lat != null)} />}
+          {justPlaced && <Celebrate title={o.payStatus === 'paid' ? 'Order placed and paid!' : 'Order placed!'} sub="We are finding the best runner for you." />}
+          {extra.length > 0 && <MapPanel height={320} center={extra[0]} fitKey={o.id + (live ? 'p' : 'n') + shownRoutes.length + extra.length} layers={layers} extraMarkers={extra} legendRoutes={shownRoutes.length ? <>{toShop && <span><i className="legend-line amber" />Rider → shop</span>}<span><i className="legend-line" />{toShop ? 'Shop' : 'Rider'} → you</span></> : null} />}
           <div className={'card eta ' + (o.status === 'cancelled' ? 'bad' : '')} aria-live="polite">
             {done ? <b>🎉 Delivered</b> : o.status === 'cancelled' ? <b>✖ Cancelled{o.cancelReason ? ` · ${o.cancelReason}` : ''}</b> : <><b>{STATUS[o.status]?.emoji} {label(o.status)}</b>{eta && <span>~{eta} min</span>}</>}
           </div>
+          {phases.length > 0 && !done && (
+            <div className="card phases" data-testid="eta-phases" aria-live="polite">
+              {phases.map((p) => (
+                <div key={p.k} className="phase"><span className="muted small">{p.label}</span><b>{p.state || (p.min != null ? `~${p.min} min` : 'calculating…')}</b></div>
+              ))}
+              {rtB.route?.approximate && <div className="muted small">Estimated from straight-line distance.</div>}
+            </div>
+          )}
 
           {o.status === 'pending_payment' && (
             <div className="card note">
@@ -195,6 +247,9 @@ export default function Track() {
               {o.provider.phone && <a className="icon-btn" href={`tel:+${o.provider.phone}`} aria-label="Call provider">📞</a>}</div>
           )}
 
+          {o.paymentMode === 'direct' && o.directPay && !['cancelled', 'delivered'].includes(o.status) && <DirectPayCard shopName={o.provider?.name} methods={o.directPay.methods} amount={o.directPay.amount} order={o} onPaid={() => reload()} />}
+          {o.paymentMode === 'platform' && o.quote?.budget > 0 && !o.laundry && <MoneyBreakdown q={{ ...o.quote, total: o.total }} custom={!o.provider} shopName={o.provider?.name} />}
+          {o.paymentMode === 'direct' && <MoneyBreakdown q={{ ...o.quote, total: o.total + o.directItems }} direct itemsAmount={o.directItems} shopName={o.provider?.name} />}
           {active && o.status !== 'pending_payment' && o.handoverCode && (
             <div className="card code"><div className="muted small">Handover code. Give this to the {o.kind === 'service' ? 'provider' : 'runner'} only when {o.laundry && o.leg === 'out' ? 'they collect your clothes' : 'you receive your order'}.</div>
               <div className="pin" aria-label={`Code ${o.handoverCode}`}>{o.handoverCode.split('').map((d, i) => <b key={i}>{d}</b>)}</div></div>

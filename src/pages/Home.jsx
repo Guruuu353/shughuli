@@ -73,16 +73,13 @@ export default function Home({ onPickLoc, askConsent }) {
   const activeList = (orders.data || []).filter(isOpen)
   const hero = (banners.data?.items || []).filter((b) => b.placement === 'home_hero')
   const mid = (banners.data?.items || []).filter((b) => b.placement !== 'home_hero')
+  const [feat, setFeat] = useState(0)
+  useEffect(() => { const n = (cats || []).length; if (!n) return; const iv = setInterval(() => setFeat((f) => (f + 5) % n), 6000); return () => clearInterval(iv) }, [cats?.length]) // eslint-disable-line
   const showNudge = user && !user.locationConsent && !prefs.locAsked
 
   return (
     <div className="page">
       <div className="hero">
-        <div className="row between">
-          <button className="loc" onClick={onPickLoc}>📍 {gps ? 'My location' : area.name} ▾</button>
-          {user ? <Link to="/notifications" className="loc bell" aria-label={`Notifications, ${notifs.unread} unread`}>🔔{notifs.unread > 0 && <b className="count">{notifs.unread}</b>}</Link>
-            : <Link to="/login" className="loc">{t('signIn')}</Link>}
-        </div>
         <h1>{t('hello')}{user ? `, ${user.name.split(' ')[0]}` : ''} 👋</h1>
         <p>{t('whatNeed')}</p>
         <form onSubmit={(e) => { e.preventDefault(); nav(`/explore?q=${encodeURIComponent(q)}`) }} className="search" role="search">
@@ -115,7 +112,7 @@ export default function Home({ onPickLoc, askConsent }) {
       <ErrorBox error={catalog.error} />
       <div className="grid">
         {(cats || []).map((c, i) => (
-          <Link key={c.id} to={`/order/${c.id}`} className="tile" style={{ '--h': (i * 47) % 360 }}>
+          <Link key={c.id} to={`/order/${c.id}`} className={'tile pop ' + (i === feat ? 'featured' : '')} style={{ '--h': (i * 47) % 360, '--i': i }}>
             <span className="em" aria-hidden="true">{c.emoji}</span><span className="lbl">{catName(c)}</span>
           </Link>
         ))}
@@ -161,7 +158,7 @@ export default function Home({ onPickLoc, askConsent }) {
         <b>💼 {t('becomePartner')}</b>
         <p className="small">Run a shop, laundry, service business, or have a bike or truck? Earn with Shughuli as a provider or rider.</p>
         <Link className="btn full" to="/partner">Apply as a provider or rider</Link>
-        <Link className="linkbtn" to="/page/how-to-use">{t('howItWorks')} →</Link>
+        <Link className="linkbtn" to="/how-it-works">{t('howItWorks')} →</Link>
       </div>
     </div>
   )

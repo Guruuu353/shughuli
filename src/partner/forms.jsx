@@ -3,6 +3,7 @@ import { MENUS } from './menus'
 import { CATEGORIES } from './categories'
 import { Area, Chips, Field, HoursEditor, PinPicker, TextIn, Upload, defaultHours } from './ui'
 import { money } from './lib'
+import { SecVehicles } from './payments'
 
 export const TYPES = {
   shop: { label: 'Shop / Seller', emoji: '🏪', blurb: 'Grocery, hardware, agrovet, pharmacy, gas, food, gifts… Customers order from your price list and a rider delivers.', agreement: 'provider-agreement', verb: 'business' },
@@ -31,6 +32,8 @@ export const emptyForm = (type, user) => ({
   vehicle: { modes: [], plate: '', makeModel: '', color: '', capacityKg: '', licenceNo: '' },
   documents: { idNumber: '', kraPin: '', permitNo: '', licenceNo: '' }, docs: {},
   details: {}, payout: { phone: localPhone(user?.phone), accountName: user?.name || '' }, starter: [],
+  payment: { collectMode: 'platform', methods: [] },
+  vehicles: type === 'rider' || type === 'mover' ? [{ mode: '', plate: '', makeModel: '', color: '', licenceNo: '', insuranceExpiry: '', capacityKg: '', photoUrl: '' }] : [],
 })
 
 export function fromProvider(p, user) {
@@ -43,12 +46,14 @@ export function fromProvider(p, user) {
     hours: Object.keys(p.hours || {}).length ? p.hours : defaultHours(), logoUrl: p.logoUrl || '', coverUrl: p.coverUrl || '', gallery: p.gallery || [],
     vehicle: { ...e.vehicle, ...(p.vehicle || {}) }, documents: { ...e.documents, ...nums }, docs: files, details: p.details || {},
     payout: { phone: p.payout?.phone || user?.phone || '', accountName: p.payout?.accountName || '' },
+    payment: { collectMode: p.payment?.collectMode || 'platform', methods: p.payment?.methods || [], payoutPreferred: p.payment?.payoutPreferred },
+    vehicles: (p.vehicles || []).length ? p.vehicles.map((v) => ({ ...v, insuranceExpiry: v.insuranceExpiry || '', capacityKg: v.capacityKg ?? '' }))
+      : (p.vehicle?.modes || []).length ? p.vehicle.modes.map((m) => ({ mode: m, plate: p.vehicle.plate || '', makeModel: p.vehicle.makeModel || '', color: p.vehicle.color || '', licenceNo: p.vehicle.licenceNo || '', insuranceExpiry: '', capacityKg: p.vehicle.capacityKg ?? '', photoUrl: '' })) : e.vehicles,
   }
 }
 
 const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null))
 export function toPayload(f, { orig, apply } = {}) {
-  const veh = isRiderType(f.type) ? clean({ ...f.vehicle, capacityKg: f.vehicle.capacityKg === '' ? undefined : Number(f.vehicle.capacityKg) }) : undefined
   const origDocs = orig?.docs || {}
   const docs = Object.entries(f.docs).filter(([k, u]) => u && (apply || origDocs[k] !== u)).map(([kind, url]) => ({ kind, url }))
   const body = {
@@ -59,7 +64,8 @@ export function toPayload(f, { orig, apply } = {}) {
     documents: clean(f.documents), docs, details: f.details,
     payout: f.payout.phone ? { method: 'mpesa', phone: f.payout.phone, accountName: f.payout.accountName || undefined } : undefined,
   }
-  if (veh) body.vehicle = veh
+  if (isRiderType(f.type)) body.vehicles = (f.vehicles || []).filter((v) => v.mode).map((v) => clean({ ...v, capacityKg: v.capacityKg === '' ? undefined : Number(v.capacityKg) }))
+  else body.payment = { collectMode: f.payment?.collectMode || 'platform', methods: (f.payment?.methods || []).map((m) => clean(m)), payoutPreferred: f.payment?.payoutPreferred }
   return Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined))
 }
 
@@ -72,7 +78,7 @@ export function completeness(f) {
   ]
   if (!rid) items.push(['Logo', !!f.logoUrl], ['Cover photo', !!f.coverUrl], ['Area & address', !!(f.areaId && f.address)], ['Map pin', f.lat != null], ['Landmark', !!f.landmark], ['Opening hours', Object.keys(f.hours || {}).length > 0],
     ['Business permit / KRA PIN', !!(f.documents?.permitNo || f.docs?.permit || f.documents?.kraPin)], ['M-Pesa till (optional)', !!f.details?.till])
-  else items.push(['Vehicle type', (f.vehicle?.modes || []).length > 0], ['Selfie', !!f.docs?.selfie], ['Profile photo', !!f.logoUrl], ['Number plate', !!f.vehicle?.plate || (f.vehicle?.modes || []).every((m) => ['foot', 'bicycle', 'mkokoteni'].includes(m))],
+  else items.push(['Vehicle type', (f.vehicles || []).some((v) => v.mode) || (f.vehicle?.modes || []).length > 0], ['Selfie', !!f.docs?.selfie], ['Profile photo', !!f.logoUrl], ['Number plate', (f.vehicles || []).filter((v) => v.mode).every((v) => !!v.plate || ['foot', 'bicycle', 'mkokoteni'].includes(v.mode))],
     ['Driving licence', !!(f.docs?.licence || f.documents?.licenceNo)], ['Insurance', !!f.docs?.insurance], ['Certificate of good conduct', !!f.docs?.goodConduct], ['Helmet confirmed', !!f.details?.helmet])
   if (f.type === 'laundry') items.push(['Laundry services listed', (f.details?.laundryServices || []).length > 0], ['Turnaround time', !!f.details?.turnaroundHours])
   if (f.type === 'shop') items.push(['Prep time', !!f.details?.prepMinutes])
@@ -199,6 +205,7 @@ export function SecDetails({ f, set, cats = [], err = {} }) {
 export function SecVehicle({ f, set, cfg, err = {} }) {
   const modes = f.type === 'mover' ? MOVER_MODES : RIDER_MODES
   const enabled = (m) => !cfg?.modes || cfg.modes[m]?.enabled !== false
+  if (f.vehicles) return <SecVehicles f={f} set={set} err={err} modes={modes.filter(([m]) => enabled(m))} />
   const v = f.vehicle, sv = (p) => set({ vehicle: { ...v, ...p } })
   const motor = v.modes.some((m) => ['boda', 'tuktuk', 'pickup', 'canter'].includes(m))
   return (

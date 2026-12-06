@@ -87,7 +87,7 @@ export default function ProviderPage() {
           {groups.length > 1 && <div className="hscroll chips-row"><button className={'chip ' + (!group ? 'on' : '')} onClick={() => setGroup('')}>All</button>{groups.map((g) => <button key={g.group} className={'chip ' + (group === g.group ? 'on' : '')} onClick={() => setGroup(g.group)}>{g.group}</button>)}</div>}
           {shown.map((g) => (
             <div key={g.group} className="menu-group"><div className="gh">{g.group}</div>
-              {g.items.map((i) => <div key={i.id} className="item"><div className="grow"><b>{i.name}</b>{i.description && <div className="small muted">{i.description}</div>}<div className="small muted">{i.unit}</div></div><b className="green">{i.price != null ? money(i.price) : 'ask'}</b></div>)}
+              {g.items.map((i) => <div key={i.id} className="item">{i.media?.[0]?.url && <img src={i.media[0].url} alt="" loading="lazy" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 10, marginRight: 10 }} />}<div className="grow"><b>{i.name}</b>{i.description && <div className="small muted">{i.description}</div>}<div className="small muted">{i.unit}</div></div><b className="green">{i.price != null ? money(i.price) : 'ask'}</b></div>)}
             </div>
           ))}
         </>

@@ -10,10 +10,11 @@ import { normalizePhone } from '../src/lib/phone.js'
 import { AREAS } from './areas.js'
 import { CATEGORIES } from './categories.js'
 import { FLOWS } from './menus.js'
+import { PLACES } from './places.js'
 
 const PROVIDER_TYPES = {
   laundry: ['laundry'], groceries: ['shop'], shopping: ['shop'], building: ['shop'], hardware: ['shop'], farminputs: ['shop'],
-  produce: ['shop'], gaswater: ['shop'], pharmacy: ['shop'], food: ['shop'], gifts: ['shop'],
+  produce: ['shop'], gaswater: ['shop'], pharmacy: ['shop'], food: ['shop'], gifts: ['shop'], fashion: ['shop'], tech: ['shop'],
   cleaning: ['service'], fundi: ['service'], carwash: ['service'], moving: ['mover'],
 }
 
@@ -29,6 +30,11 @@ export async function seed(log = console.log) {
     await exec(`insert into categories(id,name,name_sw,emoji,kind,flow_type,default_mode,provider_types,sort) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)
       on conflict (id) do update set name=excluded.name, name_sw=excluded.name_sw, emoji=excluded.emoji, kind=excluded.kind, flow_type=excluded.flow_type, default_mode=excluded.default_mode, provider_types=excluded.provider_types`,
       [c.id, c.name, c.sw, c.emoji, c.kind, FLOWS[c.id].type, c.mode, PROVIDER_TYPES[c.id] || [], i++])
+  }
+  for (const pl of PLACES) {
+    await exec(`insert into places(id,name,kind,area_id,parent_id,lat,lng,approximate) values ($1,$2,$3,$4,$5,$6,$7,$8)
+      on conflict (id) do update set name=excluded.name, kind=excluded.kind, area_id=excluded.area_id, parent_id=excluded.parent_id`,
+      [pl.id, pl.name, pl.kind, pl.areaId, pl.parentId, pl.lat, pl.lng, pl.approximate])
   }
   // Legal / help pages from seed/pages/*.md. Front-matter: title, kind, consent (true|false). Existing pages are NOT overwritten (admins edit them).
   const dir = fileURLToPath(new URL('./pages/', import.meta.url))

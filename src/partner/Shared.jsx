@@ -6,10 +6,11 @@ import { useAuth, useConfig } from '../auth/AuthProvider'
 import { usePartner } from './ctx'
 import { ago, errMsg, money, useToast, when } from './lib'
 import { Area, BarChart, BarLabels, Empty, ErrorBox, Loading, Progress, Sheet, TextIn, Field } from './ui'
+import { PayExplainer, SecPayment, validatePayment, validateVehicles } from './payments'
 import { completeness, fromProvider, isRiderType, toPayload, catsFor, SecBasics, SecDetails, SecDocs, SecHours, SecLocation, SecMedia, SecPayout, SecVehicle, TYPES } from './forms'
 
 /* =============================== PROFILE =============================== */
-const SECTIONS = (rid, type) => (rid ? [['basics', 'About you'], ['vehicle', 'Vehicle & details'], ['docs', 'Documents'], ['payout', 'Payout']] : [['basics', 'Basics'], ['media', 'Logo & photos'], ['details', type === 'service' ? 'Services & rates' : type === 'laundry' ? 'Laundry details' : 'Shop details'], ['location', 'Location'], ['hours', 'Opening hours'], ['docs', 'Documents'], ['payout', 'Payout']])
+const SECTIONS = (rid, type) => (rid ? [['basics', 'About you'], ['vehicle', 'Vehicle & details'], ['docs', 'Documents'], ['payout', 'Payout']] : [['basics', 'Basics'], ['media', 'Logo & photos'], ['details', type === 'service' ? 'Services & rates' : type === 'laundry' ? 'Laundry details' : 'Shop details'], ['location', 'Location'], ['hours', 'Opening hours'], ['payments', 'Payments'], ['docs', 'Documents'], ['payout', 'Payout']])
 export function ProfilePage() {
   const { provider, reload } = usePartner()
   const { user } = useAuth()
@@ -26,6 +27,8 @@ export function ProfilePage() {
   const dirty = JSON.stringify(f) !== JSON.stringify(orig)
   const c = completeness(f)
   const save = async () => {
+    const ve = rid ? validateVehicles(f.vehicles || [], provider.type) : validatePayment(f.payment)
+    if (Object.keys(ve).length) { setErr(ve); setOpen(rid ? 'vehicle' : 'payments'); return toast('Please fix the highlighted fields', 'err') }
     setBusy(true); setErr({})
     try {
       await api.patch('/provider/me', toPayload(f, { orig }))
@@ -51,7 +54,8 @@ export function ProfilePage() {
             {k === 'location' && <SecLocation f={f} set={set} areas={areas.data || []} err={err} />}
             {k === 'hours' && <SecHours f={f} set={set} />}
             {k === 'docs' && <SecDocs f={f} set={set} err={err} />}
-            {k === 'payout' && <SecPayout f={f} set={set} err={err} />}
+            {k === 'payments' && <SecPayment f={f} set={set} err={err} />}
+            {k === 'payout' && <><SecPayout f={f} set={set} err={err} />{rid && <PayExplainer rider />}</>}
           </div>}
         </div>
       ))}
@@ -70,6 +74,8 @@ export function EarningsPage() {
   const po = useApi('/provider/payouts')
   const cash = useApi('/rider/earnings', undefined, { skip: !rid })
   const [req, setReq] = useState(false)
+  const rinfo = rid ? cash.data : null
+  const minP = rinfo?.minPayout ?? null
   const [tab, setTab] = useState('ledger')
   const d = e.data
   const tiers = cfg?.tiers || {}, comm = cfg?.commission || {}
@@ -82,8 +88,9 @@ export function EarningsPage() {
           <div className="card earn pt-earn">
             <span className="muted">Available to withdraw</span><b className="earn-n">{money(d.available)}</b>
             <span className="small">Wallet {money(d.balance)}{d.held > 0 ? ` · ${money(d.held)} in pending payouts` : ''}</span>
-            <button className="btn sm" style={{ background: '#fff', color: 'var(--g)', alignSelf: 'flex-start' }} disabled={provider.status !== 'approved' || d.available < d.minPayout} onClick={() => setReq(true)}>Request payout</button>
-            {d.available < d.minPayout && <small className="muted">Minimum payout is {money(d.minPayout)}</small>}
+             {!(rinfo?.payoutMode === 'instant') && <button className="btn sm" style={{ background: '#fff', color: 'var(--g)', alignSelf: 'flex-start' }} disabled={provider.status !== 'approved' || d.available < (minP ?? d.minPayout)} onClick={() => setReq(true)}>{rid ? 'Request pay' : 'Request payout'}</button>}
+            {rinfo?.payoutMode === 'instant' && <small className="muted">Payouts are created automatically after each delivery.</small>}
+            {d.available < (minP ?? d.minPayout) && <small className="muted">Minimum payout is {money(minP ?? d.minPayout)}</small>}
           </div>
           <div className="kv big"><div><b>{money(d.today)}</b><span>Today</span></div><div><b>{money(d.week)}</b><span>7 days</span></div><div><b>{money(d.month)}</b><span>This month</span></div></div>
           <div className="kv big"><div><b>{d.jobs}</b><span>Completed</span></div><div><b>{money(d.total)}</b><span>All-time</span></div><div><b>{d.inProgress ?? 0}</b><span>In progress</span></div></div>
@@ -100,18 +107,18 @@ export function EarningsPage() {
           {tab === 'cash' && (cash.data?.cash?.length ? <div className="card pt-list">{cash.data.cash.map((c, i) => <div key={i} className="pt-li"><div className="grow"><b className="small">#{c.orderId}</b><div className="muted small">{when(c.createdAt)}</div></div><b>{money(c.amount)}</b><span className={'pt-pill cap ' + (c.status === 'owing' ? 'amber' : 'green')}>{c.status}</span></div>)}</div> : <Empty icon="💵" title="No cash collections" />)}
         </>
       )}
-      {req && d && <PayoutSheet d={d} provider={provider} onClose={() => setReq(false)} onDone={() => { setReq(false); e.reload(); po.reload(); setTab('payouts') }} />}
+      {req && d && <PayoutSheet d={{ ...d, minPayout: minP ?? d.minPayout }} rid={rid} provider={provider} onClose={() => setReq(false)} onDone={() => { setReq(false); e.reload(); po.reload(); setTab('payouts') }} />}
     </div>
   )
 }
-function PayoutSheet({ d, provider, onClose, onDone }) {
+function PayoutSheet({ d, provider, rid, onClose, onDone }) {
   const toast = useToast()
   const [amount, setAmount] = useState(String(d.available))
   const [phone, setPhone] = useState(provider.payout?.phone || '')
   const [busy, setBusy] = useState(false)
   const go = async () => {
     setBusy(true)
-    try { await api.post('/provider/payouts', { amount: Number(amount), method: { method: 'mpesa', phone } }); toast('Payout requested'); onDone() } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+    try { await (rid ? api.post('/rider/payouts/request', { amount: Number(amount) }) : api.post('/provider/payouts', { amount: Number(amount), method: { method: 'mpesa', phone } })); toast('Payout requested'); onDone() } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
   return (
     <Sheet title="Request payout" onClose={onClose}>

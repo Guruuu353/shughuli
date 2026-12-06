@@ -6,6 +6,8 @@ import { audit } from '../audit.js'
 import { notify } from '../notify.js'
 import { rt } from '../realtime.js'
 import { getSettings, setSetting, DEFAULT_SETTINGS } from '../../settings.js'
+import { PAY_SCHEMAS } from './payments.js'
+import { mask } from '../secrets.js'
 import { page, idParam, like, range, sendRows } from './util.js'
 
 const r = Router()
@@ -190,26 +192,47 @@ r.post('/tickets/:id/close', wrap(async (req, res) => {
 }))
 
 // ---------------- settings ----------------
+const PHONE = z.string().regex(/^(\+?\d{9,15})?$/, 'Digits only (optional leading +), e.g. 0712345678 or +254712345678')
+const URL = z.string().max(200).regex(/^$|^https?:\/\/[^\s.]+\.[^\s]+$/, 'Enter a full link starting with https://')
 const pct = z.number().min(0).max(100), money = z.number().min(0).max(10_000_000), str = z.string().max(300)
 const SCHEMAS = {
-  app: z.object({ name: z.string().min(1).max(60), tagline: str, city: str, supportPhone: str, whatsapp: str, email: z.string().max(120),
-    company: z.object({ name: str, address: str, kraPin: str, dataProtectionRegNo: str }).strict() }).strict(),
+  app: z.object({ name: z.string().min(1).max(60), tagline: str, city: str, supportPhone: PHONE, whatsapp: PHONE, email: z.string().max(120).regex(/^$|^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/, 'Enter a valid email address'),
+    company: z.object({ name: str, legalName: str, address: str, kraPin: z.string().regex(/^$|^[A-Z]\d{9}[A-Z]$/, 'KRA PIN looks like A000000000A (letter, 9 digits, letter)'), dataProtectionRegNo: str }).strict(),
+    supportHours: str, smsSenderId: z.string().regex(/^[A-Za-z0-9]{0,11}$/, 'Up to 11 letters or digits, no spaces'),
+    defaultLanguage: z.enum(['en', 'sw']), currency: z.string().regex(/^[A-Z]{3}$/, 'Three capital letters, e.g. KES'),
+    termsVersion: z.string().regex(/^[0-9][0-9.]{0,9}$/, 'Digits and dots only, e.g. 2.1'), privacyVersion: z.string().regex(/^[0-9][0-9.]{0,9}$/, 'Digits and dots only, e.g. 2.1'),
+    social: z.object({ website: URL, facebook: URL, instagram: URL, tiktok: URL, x: URL, youtube: URL }).strict(),
+    maintenance: z.object({ enabled: z.boolean(), message: z.string().max(300) }).strict(),
+    referralReward: z.number().min(0).max(100000) }).strict(),
+  live: z.object({ stunUrls: z.array(z.string().regex(/^stuns?:[^\s]+$/, 'Must start with stun: or stuns:')).max(5), turnUrls: z.array(z.string().regex(/^turns?:[^\s]+$/, 'Must start with turn: or turns:')).max(5), turnUsername: z.string().max(200), turnCredential: z.string().max(200) }).strict(),
+  marketing: z.object({ adPrices: z.object({ home_hero: money, home_mid: money, explore: money, feed: money, featured: money }).strict(), minDays: z.number().int().min(1).max(90), maxDays: z.number().int().min(1).max(90) }).strict()
+    .refine((m) => m.maxDays >= m.minDays, { message: 'Max days must be at least min days', path: ['maxDays'] }),
   modes: z.record(z.string().regex(/^[a-z_]{2,20}$/), z.object({ label: str, emoji: z.string().max(8), base: money, perKm: money, freeKm: z.number().min(0).max(100), maxKm: z.number().min(0).max(1000), speed: z.number().min(1).max(200), note: str }).strict()),
-  pricing: z.object({ serviceFeePct: pct, roadFactor: z.number().min(1).max(3), roundTo: z.number().min(1).max(1000), rushMultiplier: z.number().min(1).max(5), nightSurcharge: money, nightStartHour: z.number().int().min(0).max(23), nightEndHour: z.number().int().min(0).max(23) }).strict(),
+  pricing: z.object({ serviceFeePct: pct, roadFactor: z.number().min(1).max(3), roundTo: z.number().min(1).max(1000), rushMultiplier: z.number().min(1).max(5), nightSurcharge: money, nightStartHour: z.number().int().min(0).max(23), nightEndHour: z.number().int().min(0).max(23), perItemAfter: z.number().min(0).max(100), perItem: money, maxHandling: money, heavyHandling: money, heavyCategories: z.array(z.string().max(40)).max(40), veryHeavyCategories: z.array(z.string().max(40)).max(40),
+    modeMaxClass: z.record(z.string().max(20), z.enum(['light', 'medium', 'heavy'])),
+    weightClassFee: z.object({ light: money, medium: money, heavy: money }).strict(), mediumItems: z.number().min(1).max(1000), heavyItems: z.number().min(1).max(1000),
+    rushHourSurcharge: money, rushHours: z.array(z.tuple([z.number().min(0).max(24), z.number().min(0).max(24)])).max(6), shortTripKm: z.number().min(0).max(50) }).strict(),
+  routing: z.object({ enabled: z.boolean(), baseUrl: z.string().url().max(200), timeoutMs: z.number().min(500).max(20000), cacheMinutes: z.number().min(0).max(1440), profiles: z.record(z.string().max(20), z.string().max(40)) }).strict(),
+  speeds: z.object({ kmh: z.record(z.string().max(20), z.number().min(1).max(200)), dwellShopMin: z.number().min(0).max(120), dispatchMin: z.number().min(0).max(120), dwellHandoverMin: z.number().min(0).max(60) }).strict(),
+  geocoding: z.object({ enabled: z.boolean(), baseUrl: z.string().url().max(200), userAgent: z.string().max(200), viewbox: z.string().max(80), cacheMinutes: z.number().min(0).max(100000) }).strict(),
   commission: z.object({ starter: pct, pro: pct, business: pct }).strict(),
   tiers: z.object({ pro: z.object({ minJobs: z.number().int().min(0), minRating: z.number().min(0).max(5) }).strict(), business: z.object({ minJobs: z.number().int().min(0), minRating: z.number().min(0).max(5) }).strict() }).strict(),
   payouts: z.object({ minAmount: money }).strict(),
   orders: z.object({ cancelWindowMinutes: z.number().min(0).max(1440), dispatchRadiusKm: z.number().min(0.5).max(200), laundryPrepHours: z.object({ standard: z.number().min(1).max(500), express: z.number().min(1).max(500) }).strict(), expressMultiplier: z.number().min(1).max(5), maxBudgetOverrunPct: pct }).strict(),
   flags: z.object({ liveEnabled: z.boolean(), adsEnabled: z.boolean(), cashOnDelivery: z.boolean(), walletEnabled: z.boolean(), registrationOpen: z.boolean() }).strict(),
 }
+Object.assign(SCHEMAS, PAY_SCHEMAS)
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v)
 const merge = (a, b) => { const o = { ...a }; for (const [k, v] of Object.entries(b)) o[k] = isObj(v) && isObj(o[k]) ? merge(o[k], v) : v; return o }
 
-r.get('/settings', wrap(async (_req, res) => res.json(await getSettings(true))))
+// secrets never leave the server: the mpesa group is masked (edit it via /admin/payments/mpesa-settings)
+const masked = (s) => { const m = structuredClone(s); const x = m.mpesa || {}; for (const k of ['consumerKey', 'consumerSecret', 'passkey']) x[k] = mask(x[k]); x.callbackSecret = x.callbackSecret ? '••••' : ''; if (x.b2c) x.b2c.securityCredential = mask(x.b2c.securityCredential); return m }
+r.get('/settings', wrap(async (_req, res) => res.json(masked(await getSettings(true)))))
 // PUT /admin/settings {group: partialValue, ...} -- each group is deep-merged into the current value, then validated in full.
 async function saveGroups(req, res, patch) {
   const groups = Object.keys(patch)
   if (!groups.length) throw badRequest('Nothing to change')
+  if (groups.includes('mpesa')) throw badRequest('M-Pesa credentials are edited at /admin/payments/mpesa-settings', { mpesa: 'Use the Payments tab' })
   const unknown = groups.filter((g) => !(g in DEFAULT_SETTINGS))
   if (unknown.length) throw badRequest('Unknown setting group: ' + unknown.join(', '), Object.fromEntries(unknown.map((g) => [g, 'Unknown group'])))
   const cur = await getSettings(true)
@@ -226,7 +249,7 @@ async function saveGroups(req, res, patch) {
   if (Object.keys(fields).length) throw parse(z.never(), 0) || badRequest('Invalid settings', fields)
   for (const g of groups) await setSetting(g, next[g], req.user.id)
   await audit(req, 'settings.update', 'settings', groups.join(','), { groups, before: Object.fromEntries(groups.map((g) => [g, cur[g]])), after: next })
-  res.json(await getSettings(true))
+  res.json(masked(await getSettings(true)))
 }
 r.put('/settings', wrap((req, res) => saveGroups(req, res, req.body || {})))
 r.put('/settings/:group', wrap((req, res) => saveGroups(req, res, { [req.params.group]: req.body || {} })))

@@ -5,6 +5,7 @@ import { wrap, parse, notFound, badRequest, conflict } from '../errors.js'
 import { audit } from '../audit.js'
 import { notify } from '../notify.js'
 import { rt } from '../realtime.js'
+import { payPayout } from '../payflow.js'
 import { page, idParam, like, range, sendRows } from './util.js'
 
 const r = Router()
@@ -85,11 +86,12 @@ r.patch('/orders/:id', wrap(async (req, res) => {
       await t.exec(`insert into order_events(order_id, status, actor_id, note) values ($1,'cancelled',$2,$3)`, [o.id, req.user.id, 'Cancelled by admin: ' + b.reason])
       if (o.payStatus === 'paid' && o.payMethod !== 'cash') {
         const u = await t.one('select wallet_balance from users where id = $1 for update', [o.customerId])
-        const nb = Number(u.walletBalance) + o.total
+        const back = o.total - (o.releasedItems || 0)
+        const nb = Number(u.walletBalance) + back
         await t.exec('update users set wallet_balance = $2 where id = $1', [o.customerId, nb])
-        await t.exec(`insert into ledger(user_id, kind, amount, balance_after, order_id, note) values ($1,'refund',$2,$3,$4,$5)`, [o.customerId, o.total, nb, o.id, 'Refund: order cancelled by admin'])
+        await t.exec(`insert into ledger(user_id, kind, amount, balance_after, order_id, note) values ($1,'refund',$2,$3,$4,$5)`, [o.customerId, back, nb, o.id, 'Refund: order cancelled by admin'])
         await t.exec(`update orders set pay_status='refunded' where id=$1`, [o.id])
-        result.refund = { amount: o.total, balance: nb }
+        result.refund = { amount: back, balance: nb }
       }
       result.events.push('cancel')
     }
@@ -174,18 +176,11 @@ r.get('/payouts', wrap(async (req, res) => {
   res.json({ items, total, limit, offset })
 }))
 
-// Wallet debit is assumed to happen when the payout is requested (routes/provider.js); marking paid only records the M-Pesa transfer.
+// Pay a payout: manual M-Pesa reference, or B2C (b2c:true, needs B2C credentials). The wallet is debited when the payout completes.
 r.post('/payouts/:id/pay', wrap(async (req, res) => {
   const id = idParam(req.params.id)
-  const b = parse(z.object({ mpesaRef: z.string().trim().min(3).max(40), note: z.string().max(300).optional() }), req.body)
-  const po = await one(`update payouts set status='paid', processed_by=$2, processed_at=now(), mpesa_ref=$3, note=coalesce($4, note) where id=$1 and status in ('requested','approved') returning *`,
-    [id, req.user.id, b.mpesaRef, b.note ?? null])
-  if (!po) {
-    const cur = await one('select status from payouts where id = $1', [id])
-    throw cur ? conflict(`Payout is already ${cur.status}`) : notFound('Payout not found')
-  }
-  await audit(req, 'payout.pay', 'payout', id, { amount: po.amount, mpesaRef: b.mpesaRef, userId: po.userId })
-  await notify(po.userId, { type: 'payout', title: 'Payout sent', body: `KES ${po.amount} was sent to your M-Pesa. Ref ${b.mpesaRef}.`, data: { payoutId: id } })
+  const b = parse(z.object({ mpesaRef: z.string().trim().min(3).max(40).optional(), b2c: z.boolean().optional(), note: z.string().max(300).optional() }), req.body)
+  const po = await payPayout(id, { actor: req.user, mpesaRef: b.mpesaRef, useB2c: !!b.b2c, note: b.note })
   res.json(po)
 }))
 

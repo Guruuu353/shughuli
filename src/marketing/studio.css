@@ -1,0 +1,25 @@
+.mk { display: grid; gap: 18px; grid-template-columns: 1fr; color: inherit }
+.mk-controls { display: grid; gap: 10px; align-content: start }
+.mk-controls label, .mk-colors legend { font-size: 13px; font-weight: 700; display: grid; gap: 4px }
+.mk-controls input, .mk-controls select { font: inherit; padding: 10px 12px; border: 1px solid #c9d2cd; border-radius: 10px; background: #fff; color: #111; width: 100%; box-sizing: border-box; min-height: 44px }
+.mk-seg { display: flex; border: 1px solid #c9d2cd; border-radius: 10px; overflow: hidden }
+.mk-seg button { flex: 1; padding: 10px; border: 0; background: #fff; color: #111; font: inherit; font-weight: 600; cursor: pointer; min-height: 44px }
+.mk-seg button.on { background: #0B6B4B; color: #fff }
+.mk-colors { border: 0; padding: 0; margin: 0; display: flex; gap: 10px; flex-wrap: wrap; align-items: center }
+.mk-colors button { width: 44px; height: 44px; border-radius: 50%; border: 3px solid transparent; outline: 1px solid #c9d2cd; cursor: pointer }
+.mk-colors button.on { border-color: #111 }
+.mk-actions { display: flex; flex-wrap: wrap; gap: 8px }
+.mk-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 14px; border-radius: 10px; border: 1px solid #0B6B4B; background: #fff; color: #0B6B4B; font: inherit; font-weight: 700; cursor: pointer; text-decoration: none; min-height: 44px }
+.mk-btn.pri { background: #0B6B4B; color: #fff } .mk-btn:disabled { opacity: .5 }
+.mk-msg { background: #e8f5ee; color: #0B3D2C; padding: 8px 12px; border-radius: 10px; font-size: 13px } .mk-hint { font-size: 12px; opacity: .7; margin: 0 }
+.mk-err { background: #fde8e8; color: #8a1c1c; padding: 10px; border-radius: 10px }
+.mk-preview { display: grid; place-items: start center; background: #e9eeeb; border-radius: 14px; padding: 12px; min-height: 240px }
+.mk-frame { width: min(100%, 420px); max-height: 70vh; box-shadow: 0 6px 24px rgba(0,0,0,.25); background: #fff; margin: auto }
+.mk-frame svg { display: block; width: 100%; height: 100%; max-height: 70vh }
+.mk-print-sheet { display: none }
+@media (min-width: 900px) { .mk { grid-template-columns: minmax(300px, 380px) 1fr } .mk-frame { width: min(100%, 460px) } }
+@media print {
+  body.mk-printing * { visibility: hidden !important }
+  body.mk-printing .mk-print-sheet, body.mk-printing .mk-print-sheet * { visibility: visible !important }
+  body.mk-printing .mk-print-sheet { display: block !important; position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; z-index: 99999; background: #fff }
+}

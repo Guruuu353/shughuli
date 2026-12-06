@@ -24,5 +24,5 @@ export const requireAdmin = requireRole('admin')
 export const publicUser = (u) => u && ({
   id: u.id, name: u.name, phone: u.phone, email: u.email, roles: u.roles, status: u.status, avatarUrl: u.avatarUrl,
   lang: u.lang, areaId: u.areaId, locationConsent: u.locationConsent, walletBalance: u.walletBalance,
-  phoneVerified: u.phoneVerified, marketingOptIn: u.marketingOptIn, termsVersion: u.termsVersion, createdAt: u.createdAt,
+  phoneVerified: u.phoneVerified, marketingOptIn: u.marketingOptIn, marketingChannels: u.marketingChannels, marketingConsentAt: u.marketingConsentAt, termsVersion: u.termsVersion, createdAt: u.createdAt,
 })
