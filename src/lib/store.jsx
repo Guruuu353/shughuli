@@ -23,7 +23,15 @@ export function StoreProvider({ children }) {
   const uid = auth?.user?.id || 'guest'
 
   useEffect(() => { write(prefs) }, [prefs])
-  useEffect(() => { loadCatalog().then((c) => setCatalog({ ...c, error: null })).catch((e) => setCatalog((s) => ({ ...s, error: e }))) }, [])
+  useEffect(() => {
+    let at = 0
+    const load = () => { at = Date.now(); loadCatalog().then((c) => setCatalog({ ...c, error: null })).catch((e) => setCatalog((s) => ({ ...s, error: e }))) }
+    load()
+    // new errand types and areas added by the office appear without reloading the app
+    const again = () => { if (document.visibilityState === 'visible' && Date.now() - at > 120_000) { catalogP = null; load() } }
+    document.addEventListener('visibilitychange', again)
+    return () => document.removeEventListener('visibilitychange', again)
+  }, [])
   // adopt the account language after sign-in
   useEffect(() => { if (auth?.user?.lang && auth.user.lang !== prefs.lang) setPrefs((p) => ({ ...p, lang: auth.user.lang })) }, [auth?.user?.id]) // eslint-disable-line
 
@@ -41,10 +49,15 @@ export function StoreProvider({ children }) {
   // where the user is: live GPS if they allowed it this session, else the area centre
   const here = useMemo(() => (gps ? { lat: gps.lat, lng: gps.lng, name: 'My location', source: 'gps' } : { lat: area.lat, lng: area.lng, name: area.name, source: 'area' }), [gps, area])
 
-  const locate = useCallback(() => new Promise((resolve, reject) => {
+  // silent = a background fix (e.g. the once-a-minute report): it must not override an area the person picked
+  const locMode = useRef(prefs.locMode)
+  locMode.current = prefs.locMode
+  const locate = useCallback(({ silent = false } = {}) => new Promise((resolve, reject) => {
     if (!navigator.geolocation) return reject(new Error('Location is not supported on this device.'))
     navigator.geolocation.getCurrentPosition(
-      (p) => { const g = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy, at: Date.now() }; setGps(g); resolve(g) },
+      (p) => { const g = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy, at: Date.now() }; if (!silent) { locMode.current = 'gps'; setPrefs((x) => (x.locMode === 'gps' ? x : { ...x, locMode: 'gps' })) }
+        if (!silent || locMode.current !== 'area') setGps(g)
+        resolve(g) },
       () => reject(new Error('Could not get your location. Allow location access or choose an area.')),
       { enableHighAccuracy: true, timeout: 9000, maximumAge: 30000 })
   }), [])
@@ -55,7 +68,7 @@ export function StoreProvider({ children }) {
     prefs, set, lang: prefs.lang, toast, toasts, catalog, area, gps, here, locate, setGps,
     t: (k) => DICT[prefs.lang]?.[k] || DICT.en[k] || k,
     setLang: (lang) => { setPrefs((p) => ({ ...p, lang })); if (auth?.user) auth.patchUser({ lang }).catch(() => {}) },
-    setArea: (id) => setPrefs((p) => ({ ...p, areaId: id })),
+    setArea: (id) => { locMode.current = 'area'; setGps(null); setPrefs((p) => ({ ...p, areaId: id, locMode: 'area' })) },
     favs, toggleFav: (id) => setPrefs((p) => { const cur = p.favs[uid] || []; return { ...p, favs: { ...p.favs, [uid]: cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id] } } }),
     follows, setFollow: (id, on) => setPrefs((p) => { const cur = (p.follows[uid] || []).filter((x) => x !== id); return { ...p, follows: { ...p.follows, [uid]: on ? [...cur, id] : cur } } }),
     catName: (c) => (c ? (prefs.lang === 'sw' && c.nameSw ? c.nameSw : c.name) : ''),

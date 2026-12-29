@@ -12,7 +12,7 @@ import { cleanVehicles, activeFrom } from '../lib/vehicles.js'
 import { availableBalance, createPayout, confirmShopPayment } from '../lib/payflow.js'
 import {
   getMyProvider, openJobs, riderAccept, riderRelease, riderProgress, pingFromUser, listOrders, loadOrder, orderEvents, shapeOrder, viewerOf,
-  RIDER_ACTIVE, recordPing,
+  RIDER_ACTIVE, recordPing, completeStop,
 } from '../lib/orderFlow.js'
 
 export const mount = '/rider'
@@ -164,6 +164,14 @@ r.post('/orders/:id/status', wrap(async (req, res) => {
   const o = await loadOrder(String(req.params.id).toUpperCase())
   if (!o || o.riderId !== req.rider.id) throw notFound('Job not found')
   const out = await riderProgress(o, req.rider, b.status, b)
+  res.json(shapeOrder(out, viewerOf(req.user), await orderEvents(o.id)))
+}))
+
+r.post('/orders/:id/stops/:idx', wrap(async (req, res) => {
+  const b = parse(z.object({ spent: z.coerce.number().int().min(0).max(1_000_000).optional(), receiptUrl: z.string().max(500).optional(), lat: num(-90, 90).optional(), lng: num(-180, 180).optional() }), req.body)
+  const o = await loadOrder(String(req.params.id).toUpperCase())
+  if (!o || o.riderId !== req.rider.id) throw notFound('Job not found')
+  const out = await completeStop(o, req.rider, Number(req.params.idx), b)
   res.json(shapeOrder(out, viewerOf(req.user), await orderEvents(o.id)))
 }))
 

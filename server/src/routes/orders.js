@@ -5,6 +5,7 @@ import { wrap, parse, notFound, invalid, conflict, forbidden } from '../lib/erro
 import { requireAuth } from '../middleware/auth.js'
 import { getSettings } from '../settings.js'
 import { quote, modesForKm, roadKmS } from '../lib/pricing.js'
+import { resolveWhen } from '../lib/schedule.js'
 import { orderCode, handoverCode } from '../lib/ids.js'
 import { normalizePhone } from '../lib/phone.js'
 import { audit } from '../lib/audit.js'
@@ -35,7 +36,12 @@ const createSchema = z.object({
   })).max(60).default([]),
   extras: z.array(z.object({ id: z.string().max(60).optional(), name: z.string().trim().min(1).max(120), qty: z.coerce.number().int().min(1).max(99).default(1), price: z.coerce.number().int().min(0).max(200_000).default(0) })).max(30).default([]),
   notes: z.string().trim().max(1000).optional(), rideNotes: z.string().trim().max(500).optional(), subs: z.string().trim().max(60).optional(),
-  when: z.union([z.string().max(30), z.object({ day: z.string().max(30).default('asap'), slot: z.string().max(30).optional() })]).default('asap'),
+  when: z.union([z.string().max(30), z.object({ day: z.string().max(30).default('asap'), slot: z.string().max(30).optional(), date: z.string().max(10).optional(), from: z.string().max(5).optional(), to: z.string().max(5).optional() })]).default('asap'),
+  stops: z.array(z.object({
+    kind: z.enum(['collect', 'buy', 'deliver', 'task']), name: z.string().trim().min(2, 'Name each stop').max(120), lat: num(-90, 90), lng: num(-180, 180),
+    areaId: z.string().max(60).optional(), landmark: z.string().trim().max(200).optional(), instructions: z.string().trim().max(400).optional(),
+    budget: z.coerce.number().int().min(0).max(200_000).default(0), contactName: z.string().trim().max(80).optional(), contactPhone: z.string().trim().max(20).optional(),
+  })).min(2, 'Add at least two stops').max(6, 'Up to 6 stops').optional(),
   rush: z.boolean().default(false),
   payMethod: z.enum(['mpesa', 'cash', 'wallet']), phone: z.string().optional(), mpesaCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{10}$/, 'M-Pesa codes are 10 letters/digits').optional(),
   laundry: z.object({ speed: z.enum(['standard', 'express']).default('standard'), returnMode: z.enum(['auto', 'later', 'self']).default('auto'), returnTo: place.optional() }).optional(),
@@ -49,8 +55,13 @@ r.post('/', wrap(async (req, res) => {
   let phone = null
   if (b.phone) { phone = normalizePhone(b.phone); if (!phone) throw invalid('Enter a valid M-Pesa number', { phone: 'Invalid phone' }) }
 
-  const cat = await one('select id, kind, provider_types from categories where id = $1 and active', [b.catId])
+  const cat = await one('select id, kind, flow_type, provider_types from categories where id = $1 and active', [b.catId])
   if (!cat) throw invalid('Unknown category', { catId: 'Unknown category' })
+  const multi = cat.flowType === 'multi'
+  if (multi && !b.stops) throw invalid('Add the stops for this errand', { stops: 'Required' })
+  if (!multi) b.stops = undefined
+  else { b.providerId = undefined; b.pickup = b.stops[0]; b.dropoff = b.stops[b.stops.length - 1]; b.lines = []; b.extras = [] }
+  const when = resolveWhen(b.when, s)
   if (!s.modes[b.mode]) throw invalid('Unknown travel mode', { mode: 'Unknown mode' })
   const isService = cat.kind === 'service'
   const isLaundry = cat.id === 'laundry'
@@ -85,26 +96,28 @@ r.post('/', wrap(async (req, res) => {
     return { itemId: it.id, name: it.name, qty: l.qty, price: it.price != null ? it.price : l.price }
   })
   const extras = b.extras.map((e) => ({ id: e.id, name: e.name, qty: e.qty, price: e.price }))
-  let itemsTotal = lines.reduce((a, l) => a + l.qty * l.price, 0) + extras.reduce((a, e) => a + e.qty * e.price, 0)
+  let itemsTotal = lines.reduce((a, l) => a + l.qty * l.price, 0) + extras.reduce((a, e) => a + e.qty * e.price, 0) + (b.stops || []).reduce((a, x) => a + x.budget, 0)
   if (itemsTotal > 5_000_000) throw invalid('Order value is too large', { lines: 'Too large' })
   if (isService && !itemsTotal) throw invalid('Pick at least one service', { lines: 'Required' })
 
   const express = isLaundry && b.laundry?.speed === 'express'
   if (express) itemsTotal = Math.round(itemsTotal * s.orders.expressMultiplier)
   const from = isService ? { lat: provider.lat, lng: provider.lng } : { lat: pickup.lat, lng: pickup.lng }
-  const km = roadKmS(from, dropoff, s)
+  const path = b.stops || [from, dropoff]
+  const km = +path.slice(1).reduce((a, p, i) => a + roadKmS(path[i], p, s), 0).toFixed(1)
   if (km > s.modes[b.mode].maxKm) {
     throw invalid(`${s.modes[b.mode].label} only covers up to ${s.modes[b.mode].maxKm} km`, { mode: `Too far for ${s.modes[b.mode].label}`, availableModes: modesForKm(km, s).map((m) => m.id).join(',') })
   }
   const base = isService ? { kind: 'service', servicePrice: itemsTotal, budget: 0 }
     : isLaundry ? { kind: 'errand', servicePrice: itemsTotal, budget: 0 } : { kind: 'errand', servicePrice: 0, budget: itemsTotal }
-  const qt = { ...quote({ ...base, mode: b.mode, from, to: dropoff, provider: provider && { lat: provider.lat, lng: provider.lng }, rush: b.rush, items: { count: lines.reduce((n, l) => n + l.qty, 0) + extras.reduce((n, e) => n + e.qty, 0), catId: cat.id } }, s), express }
-  const when = typeof b.when === 'string' ? { day: b.when } : b.when
+  const qt = { ...quote({ ...base, mode: b.mode, from, to: dropoff, provider: provider && { lat: provider.lat, lng: provider.lng }, rush: b.rush, km, now: when.fromAt || new Date(), stops: b.stops?.length || 0, items: { count: lines.reduce((n, l) => n + l.qty, 0) + extras.reduce((n, e) => n + e.qty, 0), catId: cat.id } }, s), express }
   const shop = provider ? { id: provider.id, name: provider.businessName, areaId: provider.areaId, lat: provider.lat, lng: provider.lng, custom: false }
     : b.customShop ? { ...b.customShop, custom: true } : null
   // direct payment: the shop collects the goods money on its own paybill/till; the platform only charges delivery + service fee
   const direct = !!provider && !isService && !isLaundry && (qt.budget || 0) > 0 && collectModeFor(provider, s) === 'direct'
   const total = direct ? qt.total - qt.budget : qt.total
+  if (b.payMethod === 'cash' && s.orders.maxCashOrder > 0 && total > s.orders.maxCashOrder) throw invalid(`Cash is accepted up to KES ${s.orders.maxCashOrder}. Please pay with M-Pesa.`, { payMethod: 'Over the cash limit' })
+  const stops = b.stops ? b.stops.map((x, i) => ({ ...x, id: i, doneAt: null, spent: null, receiptUrl: null })) : null
   const pickupCode = String(randomInt(1000, 10000))
   const laundry = isLaundry ? { speed: b.laundry?.speed || 'standard', returnMode: b.laundry?.returnMode || 'auto', returnTo: b.laundry?.returnTo || pickup, stage: 'pickup', readyAt: null, returnOrderId: null } : null
 
@@ -115,11 +128,11 @@ r.post('/', wrap(async (req, res) => {
       await tx(async (t) => {
         await t.one(
           `insert into orders(id, customer_id, category_id, provider_id, mode, status, shop, pickup, dropoff, lines, extras, items_total, notes, ride_notes, subs,
-             when_day, when_slot, rush, quote, total, pay_method, pay_status, handover_code, laundry, route_km, payment_mode, items_paid_to, direct_items, pickup_code, mpesa_code, direct_paid_at)
-           values ($1,$2,$3,$4,$5,'pending_payment',$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,$20,'pending',$21,$22::jsonb,$23,$24,$25,$26,$27,$28,$29) returning id`,
+             when_day, when_slot, rush, quote, total, pay_method, pay_status, handover_code, laundry, route_km, payment_mode, items_paid_to, direct_items, pickup_code, mpesa_code, direct_paid_at, scheduled_from, scheduled_to, stops)
+           values ($1,$2,$3,$4,$5,'pending_payment',$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19,$20,'pending',$21,$22::jsonb,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32::jsonb) returning id`,
           [code, req.user.id, cat.id, provider?.id || null, b.mode, JSON.stringify(shop), JSON.stringify(pickup), JSON.stringify(dropoff), JSON.stringify(lines), JSON.stringify(extras),
             itemsTotal, b.notes || null, b.rideNotes || null, b.subs || null, when.day, when.slot || null, b.rush, JSON.stringify(qt), total, b.payMethod, handoverCode(),
-            laundry ? JSON.stringify(laundry) : null, qt.km, direct ? 'direct' : 'platform', direct ? 'shop' : 'platform', direct ? qt.budget : 0, pickupCode, direct ? b.mpesaCode || null : null, direct && b.mpesaCode ? new Date() : null])
+            laundry ? JSON.stringify(laundry) : null, qt.km, direct ? 'direct' : 'platform', direct ? 'shop' : 'platform', direct ? qt.budget : 0, pickupCode, direct ? b.mpesaCode || null : null, direct && b.mpesaCode ? new Date() : null, when.fromAt, when.toAt, stops ? JSON.stringify(stops) : null])
         await t.one(`insert into order_events(order_id, status, actor_id, note) values ($1,'pending_payment',$2,'Order created') returning id`, [code, req.user.id])
       })
       id = code
@@ -131,6 +144,15 @@ r.post('/', wrap(async (req, res) => {
   await audit(req, 'order.create', 'order', id, { total, payMethod: b.payMethod, paymentMode: direct ? 'direct' : 'platform' })
   const o = await loadOrder(id)
   res.status(201).json({ ...shapeOrder(o, viewerOf(req.user), await orderEvents(id)), payment: pay.payment ? { id: pay.payment.id, status: pay.payment.status, amount: pay.payment.amount, phone: pay.payment.phone } : null, paymentError: pay.error || null })
+}))
+
+// "tell me when the rider is N metres away" (0 = off)
+r.patch('/:id/alerts', wrap(async (req, res) => {
+  const b = parse(z.object({ radiusM: z.coerce.number().int().min(0).max(10000) }), req.body)
+  const { order } = await accessOrder(req.user, req.params.id)
+  if (order.customerId !== req.user.id) throw forbidden('Only the customer can change alerts')
+  await one(`update orders set alert_radius_m = $2, alerts = alerts - 'near' where id = $1 returning id`, [order.id, b.radiusM])
+  res.json({ ok: true, radiusM: b.radiusM })
 }))
 
 // ---- customer lists ----

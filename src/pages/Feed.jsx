@@ -1,83 +1,113 @@
-import React, { useEffect, useState } from 'react'
+// For you: one full screen per post, swipe forever. Live sessions, videos, photos, offers and tips together.
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useStore } from '../lib/store'
 import { useAuth } from '../auth/AuthProvider'
 import { api } from '../api/client'
+import { useSocketEvent } from '../api/hooks'
 import { ago, money } from '../lib/geo'
-import { Avatar, BannerCard, Empty, ErrorBox, Sheet, Skeleton, shareLink } from '../components/ui'
+import { Avatar, Skeleton, shareLink } from '../components/ui'
+import { CommentSheet, useHearts } from '../components/Social'
 
-const TABS = [['all', 'For you'], ['live', '🔴 Live'], ['offer', 'Offers'], ['video', 'Videos'], ['tip', 'Tips'], ['following', 'Following']]
+const TABS = [['all', 'For you'], ['live', '🔴 Live'], ['following', 'Following'], ['offer', 'Offers'], ['video', 'Videos'], ['tip', 'Tips']]
 const isVideoUrl = (u) => /\.(mp4|webm|mov|m3u8)(\?|$)/i.test(u || '')
+const compact = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1000 ? (n / 1000).toFixed(1) + 'K' : String(n || 0))
+const hue = (s) => [...String(s)].reduce((a, c) => (a + c.charCodeAt(0) * 7) % 360, 0)
 
-function Comments({ post, onCount }) {
-  const { user } = useAuth()
-  const { toast } = useStore()
-  const nav = useNavigate()
-  const [items, setItems] = useState(null)
-  const [text, setText] = useState('')
-  const [err, setErr] = useState('')
-  useEffect(() => { api.get(`/posts/${post.id}/comments`, { limit: 50 }).then((r) => setItems(r.items)).catch((e) => setErr(e.message)) }, [post.id])
-  const send = async (e) => {
-    e.preventDefault()
-    if (!user) return nav('/login?next=/feed')
-    try { const c = await api.post(`/posts/${post.id}/comments`, { text }); setItems((x) => [...(x || []), c]); setText(''); onCount(1) } catch (e2) { toast(e2.message, 'err') }
-  }
-  const report = async (c) => {
-    if (!user) return nav('/login?next=/feed')
-    const reason = window.prompt('What is wrong with this comment?'); if (!reason) return
-    try { await api.post(`/posts/${post.id}/report`, { reason, commentId: c.id }); toast('Reported. Thank you.', 'ok') } catch (e) { toast(e.message, 'err') }
-  }
-  return (
-    <div className="comments">
-      {!items && !err && <Skeleton h={30} n={2} r={8} />}
-      {err && <p className="err small">{err}</p>}
-      {items?.length === 0 && <p className="muted small">No comments yet. Be the first.</p>}
-      {(items || []).map((c) => <div key={c.id} className="small cmt"><b>{c.author.name}</b> {c.text} <span className="muted">· {ago(c.createdAt)}</span> <button className="linkbtn" onClick={() => report(c)} aria-label="Report comment">⚑</button></div>)}
-      <form className="row gap8" onSubmit={send}><input value={text} onChange={(e) => setText(e.target.value)} placeholder={user ? 'Add a comment…' : 'Sign in to comment'} maxLength={500} aria-label="Comment" required /><button className="btn sm">Post</button></form>
-    </div>
-  )
+// is this slide the one on screen?
+function useOnScreen(ref) {
+  const [on, setOn] = useState(false)
+  useEffect(() => {
+    const io = new IntersectionObserver(([e]) => setOn(e.isIntersecting && e.intersectionRatio > 0.6), { threshold: [0, 0.6, 1] })
+    io.observe(ref.current)
+    return () => io.disconnect()
+  }, [ref])
+  return on
 }
 
-function Post({ f, onChange }) {
+function Slide({ f, onChange, onComments, muted, setMuted }) {
   const { user } = useAuth()
   const { toast, setFollow } = useStore()
   const nav = useNavigate()
-  const [showC, setShowC] = useState(false)
-  const needLogin = () => nav(`/login?next=${encodeURIComponent('/feed')}`)
-  const like = async () => {
+  const ref = useRef(null), video = useRef(null)
+  const on = useOnScreen(ref)
+  const [hearts, pop] = useHearts()
+  const [more, setMore] = useState(false)
+  const pending = useRef(0), timer = useRef(null), lastTap = useRef(0), single = useRef(null)
+  const needLogin = () => nav('/login?next=/feed')
+
+  useEffect(() => { const v = video.current; if (!v) return; if (on) v.play?.().catch(() => {}); else { v.pause(); v.currentTime = 0 } }, [on])
+  useEffect(() => { if (on) api.get(`/posts/${f.id}`).then((p) => onChange(p.id, { likesCount: p.likesCount, commentsCount: p.commentsCount, tapsCount: p.tapsCount })).catch(() => {}) }, [on]) // eslint-disable-line
+
+  const like = async (force) => {
     if (!user) return needLogin()
-    onChange({ ...f, liked: !f.liked, likesCount: f.likesCount + (f.liked ? -1 : 1) })
-    try { const r = await api.post(`/posts/${f.id}/like`); onChange({ ...f, liked: r.liked, likesCount: r.likesCount }) } catch (e) { onChange(f); toast(e.message, 'err') }
+    if (force && f.liked) return
+    onChange(f.id, { liked: !f.liked, likesCount: f.likesCount + (f.liked ? -1 : 1) })
+    try { const r = await api.post(`/posts/${f.id}/like`); onChange(f.id, r) } catch (e) { onChange(f.id, { liked: f.liked, likesCount: f.likesCount }); toast(e.message, 'err') }
+  }
+  // taps: every tap floats a heart; they are sent in one batch
+  const tap = () => {
+    pop()
+    if (!user) return
+    pending.current += 1
+    onChange(f.id, { tapsCount: (f.tapsCount || 0) + 1 })
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => { const n = Math.min(50, pending.current); pending.current = 0; api.post(`/posts/${f.id}/tap`, { n }).catch(() => {}) }, 900)
+  }
+  // one tap pauses a video; a quick second tap likes and taps
+  const onTap = () => {
+    const now = Date.now()
+    if (now - lastTap.current < 320) { clearTimeout(single.current); tap(); like(true) } else single.current = setTimeout(() => { const v = video.current; if (v) { if (v.paused) v.play().catch(() => {}); else v.pause() } }, 320)
+    lastTap.current = now
   }
   const follow = async () => {
     if (!user) return needLogin()
-    try { const r = await api.post(`/follow/${f.provider.id}`); setFollow(f.provider.id, r.following); onChange({ ...f, following: r.following }) } catch (e) { toast(e.message, 'err') }
+    try { const r = await api.post(`/follow/${f.provider.id}`); setFollow(f.provider.id, r.following); onChange(f.id, { following: r.following, followers: r.followers }) } catch (e) { toast(e.message, 'err') }
   }
   const report = async () => {
     if (!user) return needLogin()
     const reason = window.prompt('Why are you reporting this post?'); if (!reason) return
     try { await api.post(`/posts/${f.id}/report`, { reason }); toast('Reported. Thank you.', 'ok') } catch (e) { toast(e.message, 'err') }
   }
+  const media = f.mediaUrl
   return (
-    <div className="card post">
-      <div className="row gap10">
-        <Link to={`/p/${f.provider.id}`} className="row gap10 grow"><Avatar src={f.provider.logoUrl} emoji="🏪" /><div className="grow"><b>{f.provider.name} {f.provider.verified && <span className="tick">✔</span>}</b><div className="muted small">{ago(f.createdAt)} · {f.type}</div></div></Link>
-        {f.type === 'offer' && <span className="chip sm on">OFFER{f.offerPrice != null ? ` · ${money(f.offerPrice)}` : ''}</span>}
-        <button className={'btn sm ' + (f.following ? '' : 'ghost')} onClick={follow}>{f.following ? '✓ Following' : '＋ Follow'}</button>
+    <section className="slide" ref={ref} data-testid="feed-slide" style={{ '--h': hue(f.provider.id) }}>
+      <div className="slide-media" onClick={onTap}>
+        {media && isVideoUrl(media) ? <video ref={video} src={media} poster={f.posterUrl || undefined} loop playsInline muted={muted} preload="metadata" />
+          : media ? <><div className="slide-blur" style={{ backgroundImage: `url(${media})` }} /><img src={media} alt="" loading="lazy" /></>
+            : <div className="slide-text">{f.type === 'offer' && f.offerPrice != null && <b className="slide-price">{money(f.offerPrice)}</b>}<p>{f.text}</p></div>}
       </div>
-      {f.text && <p>{f.text}</p>}
-      {f.mediaUrl && (isVideoUrl(f.mediaUrl)
-        ? <video className="vid" src={f.mediaUrl} poster={f.posterUrl || undefined} controls playsInline preload="none" />
-        : <img className="vid" src={f.mediaUrl} alt="" loading="lazy" />)}
-      <div className="row between actions">
-        <button onClick={like} className={f.liked ? 'liked' : ''} aria-pressed={!!f.liked} aria-label="Like">{f.liked ? '❤️' : '🤍'} {f.likesCount}</button>
-        <button onClick={() => setShowC(!showC)} aria-expanded={showC}>💬 {f.commentsCount}</button>
-        <button onClick={() => shareLink({ title: f.provider.name, text: f.text?.slice(0, 80), url: `${location.origin}/p/${f.provider.id}` }, toast)} aria-label="Share">↗</button>
-        <button onClick={report} aria-label="Report">⚑</button>
-        <Link className="btn sm" to={f.categoryId ? `/order/${f.categoryId}?provider=${f.provider.id}` : `/p/${f.provider.id}`}>{f.categoryId ? 'Order' : 'View'}</Link>
+      {hearts}
+      {media && isVideoUrl(media) && <button type="button" className="slide-sound" onClick={() => setMuted(!muted)} aria-label={muted ? 'Turn sound on' : 'Mute'}>{muted ? '🔇' : '🔊'}</button>}
+      <div className="slide-rail">
+        <div className="rail-av">
+          <Link to={`/p/${f.provider.id}`} aria-label={f.provider.name}><Avatar src={f.provider.logoUrl} emoji="🏪" size={48} /></Link>
+          <button type="button" className={'rail-follow' + (f.following ? ' on' : '')} onClick={follow} aria-label={f.following ? 'Unfollow' : 'Follow'}>{f.following ? '✓' : '＋'}</button>
+        </div>
+        <button type="button" onClick={() => like()} aria-label="Like" aria-pressed={!!f.liked}><i>{f.liked ? '❤️' : '🤍'}</i>{compact(f.likesCount)}</button>
+        <button type="button" onClick={() => onComments(f)} aria-label="Comments"><i>💬</i>{compact(f.commentsCount)}</button>
+        <button type="button" onClick={tap} aria-label="Tap to cheer"><i>👏🏾</i>{compact(f.tapsCount)}</button>
+        <button type="button" onClick={() => shareLink({ title: f.provider.name, text: f.text?.slice(0, 80), url: `${location.origin}/p/${f.provider.id}` }, toast)} aria-label="Share"><i>↗️</i>Share</button>
+        <button type="button" onClick={report} aria-label="Report"><i>⚑</i></button>
       </div>
-      {showC && <Comments post={f} onCount={(n) => onChange({ ...f, commentsCount: f.commentsCount + n })} />}
-    </div>
+      <div className="slide-info">
+        <Link to={`/p/${f.provider.id}`}><b>{f.provider.name} {f.provider.verified && '✔'}</b></Link>
+        <span className="small">{compact(f.followers)} follower{f.followers === 1 ? '' : 's'} · {ago(f.createdAt)}</span>
+        {media && f.text && <p className={more ? 'full' : ''} onClick={() => setMore(!more)}>{f.text}</p>}
+        <div className="row gap8">
+          {f.type === 'offer' && <span className="offer-tag">OFFER{f.offerPrice != null ? ` · ${money(f.offerPrice)}` : ''}</span>}
+          <Link className="btn sm slide-cta" to={f.categoryId ? `/order/${f.categoryId}?provider=${f.provider.id}` : `/p/${f.provider.id}`}>{f.categoryId ? '🛒 Order now' : 'View shop'}</Link>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function LiveSlide({ s }) {
+  return (
+    <section className="slide live-slide" data-testid="live-slide" style={{ '--h': hue(s.provider.id) }}>
+      <div className="slide-text"><span className="live-tag">● LIVE · {s.viewersNow} watching</span><Avatar src={s.provider.logoUrl} emoji="🎥" size={96} /><b style={{ fontSize: 24 }}>{s.title}</b><span>{s.provider.name}</span><Link className="btn lg" to={`/live/${s.id}`}>Join the live ▶</Link></div>
+    </section>
   )
 }
 
@@ -87,36 +117,69 @@ export default function Feed() {
   const [sp, setSp] = useSearchParams()
   const tab = sp.get('tab') || 'all'
   const [items, setItems] = useState(null)
-  const [cursor, setCursor] = useState(null)
+  const [lives, setLives] = useState([])
   const [error, setError] = useState(null)
-  const [more, setMore] = useState(false)
-  const [banner, setBanner] = useState(null)
-  const load = (c) => {
-    const params = { limit: 15, cursor: c || undefined, ...(['offer', 'video', 'tip'].includes(tab) ? { type: tab } : {}), ...(tab === 'following' ? { following: '1' } : {}) }
-    return api.get('/feed', params)
-  }
+  const [muted, setMuted] = useState(true)
+  const [cFor, setCFor] = useState(null)
+  const cursor = useRef(null), cycle = useRef(0), busy = useRef(false), gen = useRef(0), sentinel = useRef(null)
+
+  const loadLives = useCallback(() => api.get('/live').then((r) => setLives(r.items || [])).catch(() => {}), [])
+  useSocketEvent('live:started', loadLives)
+  useSocketEvent('live:ended', loadLives)
+
+  const loadPage = useCallback(async (reset) => {
+    if (tab === 'live' || (busy.current && !reset)) return
+    busy.current = true
+    const g = reset ? ++gen.current : gen.current
+    if (reset) { cursor.current = null; cycle.current = 0 }
+    try {
+      const r = await api.get('/feed', { limit: 10, cursor: cursor.current || undefined, ...(['offer', 'video', 'tip'].includes(tab) ? { type: tab } : {}), ...(tab === 'following' ? { following: '1' } : {}) })
+      if (g !== gen.current) return
+      const rows = r.items.map((p) => ({ ...p, key: `${cycle.current}-${p.id}` }))
+      setItems((x) => (reset ? rows : [...(x || []), ...rows.filter((p) => !(x || []).some((y) => y.key === p.key))]))
+      cursor.current = r.nextCursor
+      if (!r.nextCursor) cycle.current += 1 // the scroll never ends: start again from the newest
+      setError(null)
+    } catch (e) { setError(e) } finally { busy.current = false }
+  }, [tab])
+
   useEffect(() => {
-    if (tab === 'live') return nav('/live', { replace: true })
     if (tab === 'following' && !user) return nav('/login?next=/feed?tab=following', { replace: true })
-    let off = false
-    setItems(null); setError(null)
-    load().then((r) => { if (!off) { setItems(r.items); setCursor(r.nextCursor) } }).catch((e) => { if (!off) setError(e) })
-    return () => { off = true }
+    setItems(null); loadPage(true); loadLives()
   }, [tab, user?.id]) // eslint-disable-line
-  useEffect(() => { api.get('/banners', { placement: 'feed' }).then((r) => setBanner(r.items[0] || null)).catch(() => {}) }, [])
-  const loadMore = async () => { setMore(true); try { const r = await load(cursor); setItems((x) => [...x, ...r.items]); setCursor(r.nextCursor) } catch (e) { setError(e) } finally { setMore(false) } }
-  const setTab = (k) => { const n = new URLSearchParams(sp); n.set('tab', k); setSp(n, { replace: true }) }
+
+  useEffect(() => {
+    const el = sentinel.current
+    if (!el || !items?.length || items.length >= 200) return
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) loadPage(false) }, { rootMargin: '150% 0px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [items?.length, loadPage])
+
+  const change = useCallback((id, patch) => {
+    setItems((x) => x?.map((y) => (y.id === id ? { ...y, ...patch } : y)))
+    setCFor((c) => (c && c.id === id ? { ...c, ...patch } : c))
+  }, [])
+
+  const slides = []
+  if (tab === 'live') lives.forEach((s) => slides.push(<LiveSlide key={s.id} s={s} />))
+  else (items || []).forEach((f, i) => {
+    if (tab === 'all' && i % 5 === 0 && lives[i / 5]) slides.push(<LiveSlide key={'l' + lives[i / 5].id} s={lives[i / 5]} />)
+    slides.push(<Slide key={f.key} f={f} onChange={change} onComments={setCFor} muted={muted} setMuted={setMuted} />)
+  })
+  const empty = tab === 'live' ? lives.length === 0 : items?.length === 0
+
   return (
-    <div className="page">
-      <h1 className="h1">Feed</h1>
-      <div className="hscroll chips-row" role="group">{TABS.map(([k, l]) => <button key={k} className={'chip ' + (tab === k ? 'on' : '')} onClick={() => setTab(k)}>{l}</button>)}</div>
-      <ErrorBox error={error} onRetry={() => setTab(tab)} />
-      {!items && !error && <Skeleton h={220} n={2} />}
-      {items?.length === 0 && <Empty emoji="🎬" text={tab === 'following' ? 'Follow providers to see their posts here.' : 'Nothing here yet.'} />}
-      <div className="stack post-col">
-        {(items || []).map((f, i) => (<React.Fragment key={f.id}><Post f={f} onChange={(n) => setItems((x) => x.map((y) => (y.id === f.id ? n : y)))} />{i === 2 && banner && <BannerCard b={banner} onClick={(b) => api.post(`/banners/${b.id}/click`).catch(() => {})} />}</React.Fragment>))}
+    <div className="reel-wrap">
+      <div className="reel-tabs" role="tablist">{TABS.map(([k, l]) => <button type="button" role="tab" key={k} aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setSp({ tab: k }, { replace: true })}>{l}{k === 'live' && lives.length ? ` ${lives.length}` : ''}</button>)}</div>
+      <div className="reel" key={tab}>
+        {!items && !error && tab !== 'live' && <section className="slide"><div className="slide-text"><Skeleton h={220} /></div></section>}
+        {error && !items && <section className="slide"><div className="slide-text"><p>{error.message}</p><button className="btn" onClick={() => loadPage(true)}>Try again</button></div></section>}
+        {empty && <section className="slide"><div className="slide-text"><span style={{ fontSize: 56 }}>🎬</span><p>{tab === 'following' ? 'Follow businesses to see their posts here.' : tab === 'live' ? 'Nobody is live right now.' : 'Nothing here yet.'}</p><button className="btn" onClick={() => setSp({ tab: 'all' })}>See what’s on</button></div></section>}
+        {slides}
+        <div ref={sentinel} style={{ height: 1 }} />
       </div>
-      {cursor && <button className="btn ghost full" onClick={loadMore} disabled={more}>{more ? 'Loading…' : 'Load more'}</button>}
+      {cFor && <CommentSheet post={cFor} onClose={() => setCFor(null)} onCount={(n) => change(cFor.id, { commentsCount: cFor.commentsCount + n })} />}
     </div>
   )
 }

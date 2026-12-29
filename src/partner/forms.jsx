@@ -4,6 +4,7 @@ import { CATEGORIES } from './categories'
 import { Area, Chips, Field, HoursEditor, PinPicker, TextIn, Upload, defaultHours } from './ui'
 import { money } from './lib'
 import { SecVehicles } from './payments'
+import { BIZ_FIELDS, GENERAL_FIELDS } from './bizFields'
 
 export const TYPES = {
   shop: { label: 'Shop / Seller', emoji: '🏪', blurb: 'Grocery, hardware, agrovet, pharmacy, gas, food, gifts… Customers order from your price list and a rider delivers.', agreement: 'provider-agreement', verb: 'business' },
@@ -134,7 +135,29 @@ export function SecLocation({ f, set, areas = [], err = {} }) {
 }
 export const SecHours = ({ f, set }) => <HoursEditor value={f.hours} onChange={(hours) => set({ hours })} />
 
-export function SecDetails({ f, set, cats = [], err = {} }) {
+// Questions that follow from what the business says it does.
+function BizQuestions({ f, set }) {
+  const d = f.details, x = d.extra || {}
+  const put = (k, v) => set({ details: { ...d, extra: { ...x, [k]: v } } })
+  const field = (group, [key, label, type, options]) => {
+    const k = `${group}.${key}`, v = x[k]
+    if (type === 'chips') return <Field key={k} label={label}><Chips options={options} value={v || []} onChange={(n) => put(k, n)} /></Field>
+    if (type === 'check') return <label key={k} className="check"><input type="checkbox" checked={!!v} onChange={(e) => put(k, e.target.checked)} /> {label}</label>
+    return <TextIn key={k} label={label} type={type} min={type === 'number' ? '0' : undefined} value={v ?? ''} maxLength={200} onChange={(n) => put(k, n)} />
+  }
+  const groups = f.categories.filter((c) => BIZ_FIELDS[c])
+  return (
+    <div className="stack">
+      {groups.map((c) => { const cat = CATEGORIES.find((y) => y.id === c); return <div key={c} className="stack pt-bizq"><b>{cat?.emoji} {cat?.name}</b>{BIZ_FIELDS[c].map((q) => field(c, q))}</div> })}
+      <div className="stack pt-bizq"><b>About your business</b>{GENERAL_FIELDS.map((q) => field('business', q))}</div>
+    </div>
+  )
+}
+
+export function SecDetails(props) {
+  return <div className="stack"><DetailsByType {...props} />{['shop', 'service', 'laundry'].includes(props.f.type) && <BizQuestions f={props.f} set={props.set} />}</div>
+}
+function DetailsByType({ f, set, cats = [], err = {} }) {
   const d = f.details, sd = (p) => set({ details: { ...d, ...p } })
   const n = (k) => (e) => sd({ [k]: e === '' ? '' : Number(e) })
   if (f.type === 'shop') return (

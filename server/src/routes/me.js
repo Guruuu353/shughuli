@@ -81,6 +81,13 @@ r.patch('/consent', wrap(async (req, res) => {
   res.json(publicUser(u))
 }))
 
+// default proximity alert for all orders (0 = off)
+r.patch('/alerts', wrap(async (req, res) => {
+  const b = parse(z.object({ radiusM: z.coerce.number().int().min(0).max(10000) }), req.body)
+  await exec('update users set alert_radius_m = $2 where id = $1', [req.user.id, b.radiusM])
+  res.json({ ok: true, radiusM: b.radiusM })
+}))
+
 // ---- addresses ----
 const addrFields = {
   label: z.string().trim().min(1, 'Give it a name, e.g. Home').max(40),

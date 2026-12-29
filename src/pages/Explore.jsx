@@ -11,6 +11,7 @@ import MapPanel from '../components/MapPanel'
 import Marquee from '../components/Marquee'
 import { useMyOrders } from '../lib/useOrders'
 import { useRoute } from '../lib/route'
+import { suggest, PLACE_ERRAND } from '../lib/suggest'
 
 export default function Explore({ askConsent }) {
   const { t, here, catalog, catName, cat: catOf, gps, locate, toast } = useStore()
@@ -31,6 +32,11 @@ export default function Explore({ askConsent }) {
   const list = useApi('/providers', { cat, area: areaF, q: dq, sort, limit: 50, lat: here.lat, lng: here.lng }, { deps: [here.lat, here.lng] })
   const search = useApi('/search', { q: dq }, { skip: dq.length < 2, deps: [dq] })
   const banners = useApi('/banners', { placement: 'explore', cat })
+  const places = useApi('/places/search', { q: dq, providers: '0', limit: 6 }, { skip: dq.length < 2, deps: [dq] })
+  const fuel = useApi('/places/search', { kind: 'fuel', providers: '0', limit: 60 })
+  const food = useApi('/places/search', { kind: 'food', providers: '0', limit: 60 })
+  const ideas = useMemo(() => suggest(q, catalog.categories), [q, catalog.categories])
+  const placeLayer = (key, label, emoji, data) => ({ key, label, emoji, markers: (data?.items || []).filter((p) => p.lat != null).map((p) => ({ id: p.id, lat: p.lat, lng: p.lng, emoji, label: p.name, info: { title: p.name, sub: p.areaName, lines: p.approximate ? ['Pin is approximate'] : [], to: `/order/${PLACE_ERRAND[key]}?place=${p.id}`, toLabel: 'Send a rider here' } })) })
   const current = catOf(cat)
   const rows = useMemo(() => (list.data || []).filter((p) => (!verified || p.verified) && (!openOnly || p.acceptingOrders)), [list.data, verified, openOnly])
   const pins = rows.filter((p) => p.lat != null && p.lng != null)
@@ -42,9 +48,11 @@ export default function Explore({ askConsent }) {
   const layers = useMemo(() => [
     { key: 'shops', label: 'Shops', emoji: '🏪', markers: pins.map((p) => ({ id: p.id, lat: p.lat, lng: p.lng, emoji: catOf(p.categories?.[0])?.emoji || '🏪', label: p.businessName, info: { title: p.businessName, sub: `${Number(p.rating || 0).toFixed(1)}★ · ${p.ratingCount || 0} reviews${p.distanceKm != null ? ` · ${Number(p.distanceKm).toFixed(1)} km` : ''}`, lines: [p.address, p.acceptingOrders ? 'Open for orders' : 'Closed now'].filter(Boolean), to: `/p/${p.id}`, toLabel: 'View shop' } })) },
     { key: 'stations', label: 'Shughuli Points', emoji: '📮', markers: (stations.data || []).map((s) => ({ id: 'st' + s.id, lat: s.lat, lng: s.lng, emoji: '📮', label: s.name, info: { title: s.name, sub: 'Shughuli Point', lines: [s.address, s.hours].filter(Boolean), to: `/order/parcels?station=${s.id}`, toLabel: 'Send a parcel from here' } })) },
+    placeLayer('fuel', 'Petrol stations', '⛽', fuel.data),
+    placeLayer('food', 'Fast food', '🍔', food.data),
     ...(user ? [{ key: 'addrs', label: 'My addresses', emoji: '🏠', markers: (addrs.data || []).map((a) => ({ id: 'ad' + a.id, lat: a.lat, lng: a.lng, emoji: a.kind === 'work' ? '💼' : '🏠', label: a.label, info: { title: a.label, sub: [a.building, a.unit && `Unit ${a.unit}`, a.floor && `Floor ${a.floor}`].filter(Boolean).join(' · '), lines: [a.landmark, a.notes].filter(Boolean), to: '/me/addresses', toLabel: 'Manage addresses' } })) }] : []),
     ...(ao ? [{ key: 'order', label: 'Active order route', emoji: '🛣️', markers: [], routes: rt.points ? [{ id: 'ao', points: rt.points, color: '#0B6B4B' }] : [] }] : []),
-  ], [pins.map((p) => p.id).join(), stations.data, addrs.data, ao?.id, rt.points, user?.id]) // eslint-disable-line
+  ], [pins.map((p) => p.id).join(), stations.data, addrs.data, fuel.data, food.data, ao?.id, rt.points, user?.id]) // eslint-disable-line
 
   const useMyLoc = async () => {
     try { await locate(); askConsent?.() } catch (e) { toast(e.message, 'err') }
@@ -54,6 +62,13 @@ export default function Explore({ askConsent }) {
     <div className="page">
       <h1 className="h1">{current ? `${current.emoji} ${catName(current)}` : t('explore')}</h1>
       <div className="search"><span aria-hidden="true">🔎</span><input value={q} onChange={(e) => { setQ(e.target.value); upd('q', e.target.value) }} placeholder={t('search')} aria-label="Search" /></div>
+
+      {(ideas.length > 0 || (places.data?.items || []).length > 0) && (
+        <div className="suggests" aria-label="Suggestions">
+          {ideas.map((c) => <Link key={c.id} className="suggest" to={`/order/${c.id}`}><span>{c.emoji}</span><span className="grow"><b>{catName(c)}</b><small>Book this errand</small></span><span aria-hidden>›</span></Link>)}
+          {dq.length >= 2 && (places.data?.items || []).filter((p) => p.source === 'place').slice(0, 4).map((p) => <Link key={p.id} className="suggest" to={`/order/${PLACE_ERRAND[p.kind] || 'anything'}?place=${p.id}`}><span>📍</span><span className="grow"><b>{p.name}</b><small>{p.areaName || p.kind} · send a rider</small></span><span aria-hidden>›</span></Link>)}
+        </div>
+      )}
 
       <Marquee label="Services">
         <button className={'chip ' + (!cat ? 'on' : '')} onClick={() => upd('cat', '')}>All</button>
@@ -103,7 +118,7 @@ export default function Explore({ askConsent }) {
           <button className="btn" onClick={() => nav('/order/anything')}>✨ Post a custom errand</button>
         </Empty>
       )}
-      {view === 'map' && <MapPanel height={380} center={here} fitKey={cat + dq + sort + pins.length + (ao ? 'o' : '')} layers={layers} />}
+      {view === 'map' && <MapPanel height={380} center={here} fitKey={cat + dq + sort + pins.length + (ao ? 'o' : '') + here.lat + ',' + here.lng} layers={layers} />}
       <div className="stack cols" style={{ marginTop: 12 }}>{rows.map((p) => <ProviderCard key={p.id} p={p} cat={cat} />)}</div>
       {(banners.data?.items || [])[0] && <BannerCard b={banners.data.items[0]} onClick={(b) => api.post(`/banners/${b.id}/click`).catch(() => {})} />}
     </div>

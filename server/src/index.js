@@ -12,6 +12,7 @@ import { migrate } from './migrate.js'
 import { attachUser } from './middleware/auth.js'
 import { errorHandler, AppError } from './lib/errors.js'
 import { initRealtime } from './realtime/index.js'
+import { startScheduler } from './lib/scheduler.js'
 
 export async function createServer() {
   if (config.autoMigrate) await migrate()
@@ -41,6 +42,7 @@ export async function createServer() {
 
   const server = http.createServer(app)
   await initRealtime(server)
+  startScheduler()
   return { app, server, mounted }
 }
 

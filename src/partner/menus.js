@@ -9,6 +9,39 @@ const mk = (cat, spec) => {
 }
 
 export const MENUS = {
+  fastfood: mk('ffd', {
+    Burgers: [['Beef burger', 'each', 350], ['Chicken burger', 'each', 400], ['Cheese burger', 'each', 450]],
+    Pizza: [['Pizza (medium)', 'each', 900], ['Pizza (large)', 'each', 1300]],
+    Chicken: [['Fried chicken', '2 pcs', 400], ['Chicken wings', '6 pcs', 500]],
+    Sides: [['Chips (regular)', 'plate', 150], ['Chips masala', 'plate', 220], ['Bhajia', 'plate', 150], ['Hot dog', 'each', 200], ['Smokie', 'each', 50]],
+    Drinks: [['Soda 500ml', 'each', 80], ['Milkshake', 'each', 250], ['Water 500ml', 'each', 50]],
+  }),
+  petrol: mk('pet', {
+    'Fuel (approved jerrican)': [['Petrol (amount in KES)', 'amount', null], ['Diesel (amount in KES)', 'amount', null], ['Kerosene (amount in KES)', 'amount', null]],
+    'Lubricants & car care': [['Engine oil 1L', 'each', 750], ['Brake fluid', '500ml', 400], ['Coolant', '1L', 450]],
+    'Station shop': [['Station shop items (describe)', 'amount', null]],
+  }),
+  butchery: mk('but', {
+    Meat: [['Beef', '1kg', 650], ['Goat', '1kg', 800], ['Pork', '1kg', 600], ['Matumbo', '1kg', 350], ['Mutura', 'portion', 100]],
+    'Poultry & fish': [['Kienyeji chicken', 'each', 900], ['Broiler chicken', 'each', 550], ['Tilapia', 'each', 350], ['Omena', '1kg', 500]],
+  }),
+  printing: mk('prn', {
+    Printing: [['Black & white print', 'page', 10], ['Colour print', 'page', 30], ['Photocopy', 'page', 5], ['Spiral binding', 'each', 100], ['Lamination', 'each', 100]],
+    Stationery: [['A4 ream', 'each', 650], ['Exercise books', 'pack', 400], ['Pens', 'box', 300]],
+  }),
+  salon: mk('sal', {
+    Hair: [['Braiding (medium)', 'head', 1500], ['Cornrows', 'head', 600], ['Wash & blow dry', 'head', 600]],
+    Barber: [['Haircut', 'person', 300], ['Haircut & beard', 'person', 450]],
+    Beauty: [['Manicure & pedicure', 'person', 1000], ['Make-up', 'person', 2000]],
+  }),
+  mechanic: mk('mec', {
+    Roadside: [['Battery jump start', 'job', 800], ['Puncture repair / spare change', 'job', 700], ['Breakdown diagnosis call-out', 'visit', 1000]],
+    Service: [['Minor service (labour)', 'job', 2000], ['Brake pads fitting (labour)', 'job', 1500], ['Motorbike service (labour)', 'job', 600]],
+  }),
+  pickdrop: mk('pdr', {
+    Size: [['Envelope / keys', 'item', 0], ['Bag or small box', 'item', 0], ['Large item (over 15kg)', 'item', 300]],
+    'Add-ons': [['Wait at pickup (15 min)', 'add-on', 100], ['Signed proof of delivery', 'add-on', 80]],
+  }),
   laundry: mk('lau', {
     'Wash & fold': [
       ['Wash & fold (mixed clothes)', 'per kg', 100],

@@ -38,7 +38,9 @@ async function request(method, path, body, opts = {}) {
   const data = ct.includes('json') ? await res.json().catch(() => null) : await res.text()
   if (!res.ok) {
     if (res.status === 401 && t) onUnauthorized()
-    throw new ApiError(res.status, typeof data === 'object' ? data : null)
+    const err = new ApiError(res.status, typeof data === 'object' ? data : null)
+    if (err.fields) window.dispatchEvent(new CustomEvent('apifields', { detail: err.fields }))
+    throw err
   }
   return data
 }

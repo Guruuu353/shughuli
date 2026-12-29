@@ -7,7 +7,7 @@ import { getSettings } from '../settings.js'
 export const mount = '/places'
 const r = Router()
 const like = (s) => '%' + s.replace(/[\\%_]/g, '\\$&') + '%'
-const KINDS = ['estate', 'building', 'shop', 'school', 'hospital', 'church', 'market', 'stage', 'landmark']
+const KINDS = ['estate', 'building', 'shop', 'school', 'hospital', 'church', 'market', 'stage', 'landmark', 'fuel', 'food', 'pharmacy', 'bank']
 
 const osmCache = new Map()
 async function nominatim(term, s) {

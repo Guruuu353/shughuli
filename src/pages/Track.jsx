@@ -14,6 +14,10 @@ import Celebrate from '../components/Celebrate'
 import { useRoute, nextSpeed } from '../lib/route'
 import PaySheet from '../components/PaySheet'
 import LocPick, { toPlace } from '../components/LocPick'
+import AlertPick from '../components/AlertPick'
+import Urgency from '../components/Urgency'
+import { windowLabel } from '../lib/urgency'
+import { STOP_KINDS } from './MultiOrder'
 import { Avatar, Empty, ErrorBox, Skeleton } from '../components/ui'
 
 const reviewedKey = 'shughuli.reviewed'
@@ -108,6 +112,13 @@ export default function Track() {
     lastPing.current = ping
     setPos(ping)
   })
+  const [near, setNear] = useState(null)
+  useSocketEvent('rider:near', (p) => {
+    if (p.orderId !== ID) return
+    setNear(p.meters)
+    navigator.vibrate?.([300, 120, 300, 120, 300])
+    try { if (document.visibilityState !== 'visible' && Notification.permission === 'granted') navigator.serviceWorker?.ready.then((r) => r.showNotification('Your rider is nearby', { body: `About ${p.meters} m away. Have your code ready.`, icon: '/icon-192.png', tag: 'near-' + ID })) } catch { /* not supported */ }
+  })
   const [sp, setSp] = useSearchParams()
   const justPlaced = sp.get('new') === '1'
   useEffect(() => { if (justPlaced) { const t = setTimeout(() => setSp({}, { replace: true }), 3600); return () => clearTimeout(t) } }, [justPlaced]) // eslint-disable-line
@@ -121,20 +132,24 @@ export default function Track() {
   const live = !!pos && !!o && ['assigned', 'picked_up', 'on_the_way'].includes(o.status)
   const mode = o?.mode || 'boda'
   const toShop = !!o && o.status === 'assigned' && o.kind !== 'service' && o.pickup?.lat != null
-  const rtA = useRoute(live && toShop ? pos : null, o?.pickup, mode, { follow: true })      // rider -> shop / pickup
+  const nextStop = o?.stops?.find((x) => !x.doneAt)
+  const rtA = useRoute(live && (toShop || nextStop) ? pos : null, nextStop || o?.pickup, mode, { follow: true })      // rider -> shop / next stop
   const goingHome = live && !toShop
+  const later = o?.stops ? o.stops.filter((x) => !x.doneAt) : []
   const rtB = useRoute(goingHome ? pos : o?.pickup?.lat != null ? o.pickup : null, o?.dropoff, mode, { follow: goingHome }) // (rider|shop) -> you
   const shownRoutes = useMemo(() => {
     const r = []
-    if (rtA.points && toShop) r.push({ id: 'to-shop', points: rtA.points, color: '#F5A524', weight: 5 })
-    if (rtB.points) r.push({ id: 'to-you', points: rtB.points, color: '#0B6B4B', weight: 5 })
+    if (rtA.points && (toShop || nextStop)) r.push({ id: 'to-shop', points: rtA.points, color: '#F5A524', weight: 5 })
+    if (later.length > 1) r.push({ id: 'stops', points: later.map((x) => [x.lat, x.lng]), color: '#0B6B4B', weight: 3 })
+    else if (rtB.points) r.push({ id: 'to-you', points: rtB.points, color: '#0B6B4B', weight: 5 })
     return r
-  }, [rtA.points, rtB.points, toShop])
+  }, [rtA.points, rtB.points, toShop, later.length])
   const extra = useMemo(() => {
     if (!o) return []
     const m = []
-    if (o.pickup?.lat != null) m.push({ id: 'pickup', lat: o.pickup.lat, lng: o.pickup.lng, emoji: '🅰️', label: o.pickup.name, info: { title: o.pickup.name || 'Pickup', sub: 'Pickup point', lines: [o.pickup.landmark].filter(Boolean) } })
-    if (o.dropoff?.lat != null) m.push({ id: 'dropoff', lat: o.dropoff.lat, lng: o.dropoff.lng, emoji: '🏠', label: o.dropoff.name, info: { title: o.dropoff.name || 'Delivery', sub: 'Delivery address', lines: [o.dropoff.landmark].filter(Boolean) } })
+    if (o.stops) o.stops.forEach((x, i) => m.push({ id: 'stop' + i, lat: x.lat, lng: x.lng, emoji: x.doneAt ? '✅' : STOP_KINDS[x.kind]?.emoji || '📍', label: `${i + 1}. ${x.name}`, info: { title: x.name, sub: `Stop ${i + 1}`, lines: [x.landmark].filter(Boolean) } }))
+    else if (o.pickup?.lat != null) m.push({ id: 'pickup', lat: o.pickup.lat, lng: o.pickup.lng, emoji: '🅰️', label: o.pickup.name, info: { title: o.pickup.name || 'Pickup', sub: 'Pickup point', lines: [o.pickup.landmark].filter(Boolean) } })
+    if (!o.stops && o.dropoff?.lat != null) m.push({ id: 'dropoff', lat: o.dropoff.lat, lng: o.dropoff.lng, emoji: '🏠', label: o.dropoff.name, info: { title: o.dropoff.name || 'Delivery', sub: 'Delivery address', lines: [o.dropoff.landmark].filter(Boolean) } })
     if (live) m.push({ id: 'rider', lat: pos.lat, lng: pos.lng, emoji: cfg?.modes?.[o.mode]?.emoji || '🏍️', label: o.rider?.name || 'Rider', cls: 'runner', smooth: true, info: { title: o.rider?.name || 'Your rider', sub: 'Live position', lines: spd ? [`Moving at about ${Math.round(spd)} km/h`] : [] } })
     return m
   }, [o, pos, cfg, live, spd])
@@ -159,7 +174,9 @@ export default function Track() {
   const mins = (km) => Math.max(1, Math.round((km / v) * 60))
   const phases = []
   const kmA = rtA.route?.km, kmB = rtB.route?.km
-  if (live || ['placed', 'accepted', 'ready'].includes(o.status)) {
+  if (o.stops && live) {
+    phases.push({ k: 'next', label: `Rider → ${nextStop?.name || 'you'}`, min: kmA != null ? mins(kmA) : null, state: kmA != null && kmA < 0.2 ? 'There now' : null })
+  } else if (live || ['placed', 'accepted', 'ready'].includes(o.status)) {
     if (o.kind === 'service') {
       phases.push({ k: 'you', label: 'Provider → you', min: kmB != null ? mins(kmB) : o.quote?.expectedMinutes || o.quote?.etaMin, state: kmB != null && kmB < 0.25 ? 'Arriving now' : null })
     } else if (toShop) {
@@ -199,6 +216,8 @@ export default function Track() {
           <div className={'card eta ' + (o.status === 'cancelled' ? 'bad' : '')} aria-live="polite">
             {done ? <b>🎉 Delivered</b> : o.status === 'cancelled' ? <b>✖ Cancelled{o.cancelReason ? ` · ${o.cancelReason}` : ''}</b> : <><b>{STATUS[o.status]?.emoji} {label(o.status)}</b>{eta && <span>~{eta} min</span>}</>}
           </div>
+          {near != null && active && <div className="near-banner" role="alert">🏍️ Your rider is about {near} m away. Have your handover code ready.</div>}
+          {active && <Urgency order={o} />}
           {phases.length > 0 && !done && (
             <div className="card phases" data-testid="eta-phases" aria-live="polite">
               {phases.map((p) => (
@@ -218,6 +237,14 @@ export default function Track() {
             </div>
           )}
 
+          {o.stops && (
+            <div className="card" data-testid="stop-progress"><b>Stops</b>
+              <ol className="stoplist">{o.stops.map((x, i) => (
+                <li key={i} className={x.doneAt ? 'done' : ''}><span className="stopnum">{x.doneAt ? '✓' : i + 1}</span><span>{STOP_KINDS[x.kind]?.emoji} <b>{x.name}</b><small>{x.landmark}{x.spent ? ` · paid ${money(x.spent)}` : ''}</small></span></li>
+              ))}</ol>
+            </div>
+          )}
+          {active && o.kind !== 'service' && <AlertPick order={o} />}
           {o.status !== 'cancelled' && (
             <ol className="steps">
               {steps.map((s, i) => (
@@ -259,7 +286,7 @@ export default function Track() {
             {o.shop?.name && o.shop.name !== o.pickup?.name && o.shop.name !== o.dropoff?.name && <div className="row between"><span className="muted">Place</span><b className="right">{o.shop.name}{o.shop.custom ? ' (your choice)' : ''}</b></div>}
             <div className="row between"><span className="muted">From</span><b className="right">{o.pickup?.name}{o.pickup?.landmark ? ` · ${o.pickup.landmark}` : ''}</b></div>
             <div className="row between"><span className="muted">To</span><b className="right">{o.dropoff?.name}{o.dropoff?.landmark ? ` · ${o.dropoff.landmark}` : ''}</b></div>
-            {o.when && <div className="row between"><span className="muted">When</span><b>{o.when.day === 'asap' ? 'ASAP' : `${o.when.day === 'today' ? 'Today' : 'Tomorrow'}${o.when.slot ? ', ' + o.when.slot : ''}`}</b></div>}
+            {o.when && <div className="row between"><span className="muted">When</span><b className="right">{windowLabel(o.when)}</b></div>}
             <div className="row between"><span className="muted">Paid by</span><b>{{ mpesa: 'M-Pesa', wallet: 'Wallet', cash: 'Cash' }[o.payMethod]} · {o.payStatus}</b></div>
             <div className="row between"><span className="muted">Total</span><b>{money(o.total)}</b></div>
             <div className="row between"><span className="muted">Placed</span><b>{fmtDate(o.createdAt)}</b></div>

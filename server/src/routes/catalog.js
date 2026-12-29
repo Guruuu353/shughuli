@@ -5,6 +5,7 @@ import { wrap, parse, notFound, invalid } from '../lib/errors.js'
 import { sqlDistKm } from '../lib/geo.js'
 import { quote, modesForKm, roadKmS, vehicleTable, modeFitsClass, weightClassOf } from '../lib/pricing.js'
 import { getRoadKm } from '../lib/routing.js'
+import { resolveWhen } from '../lib/schedule.js'
 import { getSettings } from '../settings.js'
 import { config } from '../config.js'
 
@@ -17,7 +18,7 @@ r.get('/config', wrap(async (_req, res) => {
   res.json({
     app: s.app, modes: s.modes, pricing: s.pricing, flags: s.flags, speeds: s.speeds,
     commission: s.commission, tiers: s.tiers, payouts: s.payouts,
-    orders: { cancelWindowMinutes: s.orders.cancelWindowMinutes, laundryPrepHours: s.orders.laundryPrepHours, expressMultiplier: s.orders.expressMultiplier },
+    orders: { serviceStart: s.orders.serviceStart, serviceEnd: s.orders.serviceEnd, minLeadMinutes: s.orders.minLeadMinutes, minWindowMinutes: s.orders.minWindowMinutes, maxDaysAhead: s.orders.maxDaysAhead, maxCashOrder: s.orders.maxCashOrder, dispatchRadiusKm: s.orders.dispatchRadiusKm, cancelWindowMinutes: s.orders.cancelWindowMinutes, laundryPrepHours: s.orders.laundryPrepHours, expressMultiplier: s.orders.expressMultiplier },
     support: { phone: s.app.supportPhone, whatsapp: s.app.whatsapp, email: s.app.email },
     vapidPublicKey: config.vapid.publicKey || null,
     mpesaMode: config.mpesa.mode,
@@ -125,6 +126,8 @@ const quoteSchema = z.object({
   rush: z.boolean().default(false),
   laundry: z.object({ speed: z.enum(['standard', 'express']).default('standard') }).passthrough().optional(),
   providerId: z.string().uuid().optional(),
+  stops: z.array(pt).min(2).max(6).optional(),
+  when: z.object({ day: z.string().max(12), date: z.string().max(10).optional(), from: z.string().max(5).optional(), to: z.string().max(5).optional(), slot: z.string().max(30).optional() }).optional(),
 })
 
 r.post('/quote', wrap(async (req, res) => {
@@ -142,11 +145,24 @@ r.post('/quote', wrap(async (req, res) => {
   if (cat.kind === 'service') {
     if (!provider || provider.lat == null) throw invalid('Pick a provider to get a service quote', { providerId: 'Required for this category' })
     from = { lat: provider.lat, lng: provider.lng }
-  } else if (!from) throw invalid('Where from?', { from: 'Required' })
+  } else if (b.stops) from = b.stops[0]
+  else if (!from) throw invalid('Where from?', { from: 'Required' })
+  if (b.stops) b.to = b.stops[b.stops.length - 1]
+  // price the hour the errand will actually run, not the hour it was booked
+  const when = b.when ? resolveWhen(b.when, s) : null
+  const now = when?.fromAt || new Date()
 
   // real road distance when the routing service answers (cached, and remembered so POST /orders prices the same km)
-  const rd = await getRoadKm(from, b.to, s)
-  const km = rd.approximate ? roadKmS(from, b.to, s) : Math.max(0.3, rd.km)
+  const path = b.stops || [from, b.to]
+  let km = 0, approximate = false
+  for (let i = 1; i < path.length; i++) {
+    const leg = await getRoadKm(path[i - 1], path[i], s)
+    approximate ||= !!leg.approximate
+    km += leg.approximate ? roadKmS(path[i - 1], path[i], s) : leg.km
+  }
+  km = Math.max(0.3, +km.toFixed(1))
+  const rd = { approximate }
+  const stops = b.stops?.length || 0
   const items = { count: b.itemCount, catId: cat.id }
   let itemsTotal = b.itemsTotal
   const express = b.laundry?.speed === 'express'
@@ -156,7 +172,7 @@ r.post('/quote', wrap(async (req, res) => {
     : cat.id === 'laundry' ? { kind: 'errand', servicePrice: itemsTotal, budget: 0 } : { kind: 'errand', servicePrice: 0, budget: itemsTotal }
   const prov = provider && { lat: provider.lat, lng: provider.lng }
   const defMode = (await one('select default_mode from categories where id = $1', [cat.id]))?.defaultMode
-  const table = vehicleTable({ ...base, from, to: b.to, provider: prov, rush: b.rush, km, items, catDefaultMode: defMode }, s)
+  const table = vehicleTable({ ...base, from, to: b.to, provider: prov, rush: b.rush, km, items, catDefaultMode: defMode, now, stops }, s)
   let mode = b.mode
   if (mode === 'auto') mode = table.recommendedMode || (cat.kind === 'service' ? defMode || 'boda' : null)
   if (!mode || !s.modes[mode]) {
@@ -168,9 +184,17 @@ r.post('/quote', wrap(async (req, res) => {
   if (cat.kind !== 'service' && !modeFitsClass(mode, table.weightClass, s)) {
     throw invalid(`${s.modes[mode].label} cannot carry a ${table.weightClass} load`, { mode: 'Too heavy for this vehicle', availableModes: table.vehicles.filter((v) => v.ok).map((v) => v.mode).join(',') })
   }
-  const out = quote({ ...base, mode, from, to: b.to, provider: prov, rush: b.rush, km, items }, s)
+  const out = quote({ ...base, mode, from, to: b.to, provider: prov, rush: b.rush, km, items, now, stops }, s)
+  // is a rider already close to the pickup? (helps the customer decide between ASAP and a booked time)
+  let riders = null
+  if (cat.kind !== 'service' && from) {
+    const d = sqlDistKm('last_lat', 'last_lng', '$1::float8', '$2::float8')
+    const row = await one(`select count(*) filter (where ${d} <= $3)::int as within, min(${d}) as nearest from providers
+      where type in ('rider','mover') and status = 'approved' and online and last_lat is not null and last_ping_at > now() - interval '30 minutes'`, [from.lat, from.lng, s.orders.dispatchRadiusKm])
+    riders = { within: row.within, radiusKm: s.orders.dispatchRadiusKm, nearestKm: row.nearest == null ? null : +Number(row.nearest).toFixed(1) }
+  }
   res.json({
-    ...out, mode, rush: b.rush, express, itemsTotal, availableModes: modesForKm(out.km, s).map((m) => m.id),
+    riders, ...out, mode, rush: b.rush, express, itemsTotal, availableModes: modesForKm(out.km, s).map((m) => m.id),
     vehicles: table.vehicles, recommendedMode: table.recommendedMode, recommendedReason: table.recommendedReason,
     approximate: rd.approximate, distanceSource: rd.approximate ? 'estimate' : 'road',
   })

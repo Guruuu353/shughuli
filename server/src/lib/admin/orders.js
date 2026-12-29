@@ -9,7 +9,7 @@ import { payPayout } from '../payflow.js'
 import { page, idParam, like, range, sendRows } from './util.js'
 
 const r = Router()
-const STATUSES = ['pending_payment', 'placed', 'accepted', 'picking', 'enroute', 'delivered', 'cancelled']
+const STATUSES = ['pending_payment', 'placed', 'accepted', 'ready', 'assigned', 'picked_up', 'on_the_way', 'delivered', 'cancelled']
 const optRange = (query) => (query.from || query.to ? range(query) : null)
 
 r.get('/orders', wrap(async (req, res) => {

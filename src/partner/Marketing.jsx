@@ -10,9 +10,9 @@ import { Empty, ErrorBox, Loading, TextIn } from './ui'
 const PLACE = { home_hero: 'Home top banner', home_mid: 'Home middle strip', explore: 'Explore page', feed: 'Feed' }
 const STATUS = { pending: ['amber', 'Waiting for review'], approved: ['green', 'Approved'], rejected: ['red', 'Not approved'], cancelled: ['grey', 'Cancelled'] }
 
-function PromoForm({ prices, items, onDone }) {
+function PromoForm({ prices, items, onDone, startImage = '', startTitle = '' }) {
   const toast = useToast()
-  const [f, setF] = useState({ kind: 'banner', placement: 'home_hero', title: '', subtitle: '', ctaLabel: 'Order now', imageUrl: '', itemId: '', days: 3 })
+  const [f, setF] = useState({ kind: 'banner', placement: 'home_hero', title: startTitle, subtitle: '', ctaLabel: 'Order now', imageUrl: startImage, itemId: '', days: 3 })
   const [busy, setBusy] = useState(false), [up, setUp] = useState(false), [short, setShort] = useState(null), [errs, setErrs] = useState({})
   const set = (p) => setF((x) => ({ ...x, ...p }))
   const perDay = f.kind === 'featured' ? prices.prices.featured : prices.prices[f.placement]
@@ -51,16 +51,16 @@ function PromoForm({ prices, items, onDone }) {
   )
 }
 
-function Promotions() {
+function Promotions({ start }) {
   const prices = useApi('/promos/prices'), list = useApi('/promos'), items = useApi('/provider/items')
   const toast = useToast()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(!!start)
   const cancel = async (p) => { try { await api.post(`/promos/${p.id}/cancel`); toast('Cancelled and refunded'); list.reload(); prices.reload() } catch (e) { toast(errMsg(e), 'err') } }
   if (prices.error) return <ErrorBox error={prices.error} onRetry={prices.reload} />
   if (!prices.data) return <Loading />
   return (
     <div className="stack">
-      {!open ? <button className="btn" onClick={() => setOpen(true)}>＋ New promotion</button> : <PromoForm prices={prices.data} items={items.data || []} onDone={() => { setOpen(false); list.reload(); prices.reload() }} />}
+      {!open ? <button className="btn" onClick={() => setOpen(true)}>＋ New promotion</button> : <PromoForm prices={prices.data} items={items.data || []} startImage={start?.imageUrl} startTitle={start?.title} onDone={() => { setOpen(false); list.reload(); prices.reload() }} />}
       {!list.data ? <Loading /> : !list.data.items.length ? <Empty icon="📢" title="No promotions yet" text="Put your shop at the top of the app for a few days." /> :
         list.data.items.map((p) => { const [tone, label] = STATUS[p.status]; const ctr = p.impressions ? ((p.clicks / p.impressions) * 100).toFixed(1) + '%' : '-'
           return <div key={p.id} className="card stack" data-testid="promo-row">
@@ -76,13 +76,13 @@ function Promotions() {
 }
 
 export default function MarketingPage() {
-  const [tab, setTab] = useState('studio')
+  const [tab, setTab] = useState('studio'), [start, setStart] = useState(null)
   return (
     <div className="page pt-page">
       <h1 className="h1">Marketing</h1>
-      <div className="seg full" role="tablist">{[['studio', '🎨 Studio'], ['promos', '📢 Promotions'], ['playbook', '📖 Playbook']].map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
-      {tab === 'studio' && <><p className="muted small">Make posters, flyers, stickers and status images with your shop name, top items and a QR code.</p><Studio mode="shop" /></>}
-      {tab === 'promos' && <Promotions />}
+      <div className="seg full" role="tablist">{[['studio', '🎨 Studio'], ['promos', '📢 Promotions'], ['playbook', '📖 Playbook']].map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => { setStart(null); setTab(k) }}>{l}</button>)}</div>
+      {tab === 'studio' && <><p className="muted small">Pick your products, add an offer and your own photos, then download, share, post it to the feed or run it as a banner.</p><Studio mode="shop" onPromote={(s) => { setStart(s); setTab('promos') }} /></>}
+      {tab === 'promos' && <Promotions start={start} />}
       {tab === 'playbook' && <Playbook mode="shop" />}
     </div>
   )

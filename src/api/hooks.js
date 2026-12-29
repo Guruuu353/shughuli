@@ -16,7 +16,15 @@ export function useApi(path, params, { deps = [], skip = false } = {}) {
       (error) => { if (id === n.current) setState((s) => ({ ...s, loading: false, error })) }
     )
   }, [key, skip]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { load() }, [load])
+  const loadedAt = useRef(0)
+  useEffect(() => { loadedAt.current = Date.now(); load() }, [load])
+  // refresh quietly when the person comes back to the app, so prices, shops and orders are not stale
+  useEffect(() => {
+    const back = () => { if (document.visibilityState === 'visible' && Date.now() - loadedAt.current > 30_000) { loadedAt.current = Date.now(); load() } }
+    document.addEventListener('visibilitychange', back)
+    window.addEventListener('online', back)
+    return () => { document.removeEventListener('visibilitychange', back); window.removeEventListener('online', back) }
+  }, [load])
   const setData = useCallback((fn) => setState((s) => ({ ...s, data: typeof fn === 'function' ? fn(s.data) : fn })), [])
   return { ...state, reload: load, setData }
 }

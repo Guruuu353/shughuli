@@ -141,7 +141,7 @@ export function startPayoutScheduler() {
 export async function releaseItems(o) {
   const s = await getSettings()
   if (s.payments.release.itemsTo !== 'pickup_confirmed') return null
-  if (o.leg !== 'out' || o.laundry || o.catKind === 'service' || o.payMethod === 'cash' || o.paymentMode === 'direct') return null
+  if (o.leg !== 'out' || o.stops || o.laundry || o.catKind === 'service' || o.payMethod === 'cash' || o.paymentMode === 'direct') return null
   const budget = o.quote?.budget || 0
   if (!(budget > 0)) return null
   let res = null

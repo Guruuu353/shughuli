@@ -17,6 +17,25 @@ export default function LiveMap() {
   const [tab, setTab] = useState('riders')
   const [fit, setFit] = useState(0)
   const t = useRef(null)
+  const wrapRef = useRef(null)
+  const [full, setFull] = useState(false), [list, setList] = useState(false), [hint, setHint] = useState('')
+  const flash = (m) => { setHint(m); setTimeout(() => setHint(''), 5000) }
+  const exitFull = () => { setFull(false); try { screen.orientation?.unlock?.() } catch { /* not supported */ } if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}) }
+  const goFull = async () => { setFull(true); try { await wrapRef.current?.requestFullscreen?.() } catch { /* the fixed overlay still fills the screen */ } }
+  const rotate = async () => {
+    try {
+      if (!document.fullscreenElement) await wrapRef.current?.requestFullscreen?.()
+      setFull(true)
+      await screen.orientation.lock(screen.orientation.type.startsWith('portrait') ? 'landscape' : 'portrait')
+    } catch { flash('This device will not rotate from a button. Turn it sideways and the map follows.') }
+  }
+  useEffect(() => {
+    if (!full) return
+    const key = (e) => e.key === 'Escape' && exitFull()
+    const change = () => { if (!document.fullscreenElement) exitFull() }
+    document.addEventListener('keydown', key); document.addEventListener('fullscreenchange', change)
+    return () => { document.removeEventListener('keydown', key); document.removeEventListener('fullscreenchange', change) }
+  }, [full])
   const soon = useCallback(() => { clearTimeout(t.current); t.current = setTimeout(reload, 1200) }, [reload])
   useEffect(() => { const i = setInterval(reload, 30000); return () => { clearInterval(i); clearTimeout(t.current) } }, [reload])
   useSocketEvent('rider:pos', (p) => setPos((s) => ({ ...s, [p.riderId]: p })))
@@ -59,8 +78,16 @@ export default function LiveMap() {
           <label key={k} className="a-chk a-card" style={{ padding: '6px 12px' }}><input type="checkbox" checked={layers[k]} onChange={() => toggle(k)} />{l} <span className="a-badge">{n}</span></label>))}
       </div>
       {error && !data ? <ErrorBox error={error} onRetry={reload} /> : !data ? <Loading /> : (
-        <div className="a-mapwrap">
+        <div className={'a-mapwrap' + (full ? ' full' : '') + (list ? ' withlist' : '')} ref={wrapRef}>
+          <div className="a-mapstage">
+          <div className="a-maptools">
+            <button type="button" className="a-btn sm" onClick={full ? exitFull : goFull}>{full ? '✕ Exit' : '⛶ Full screen'}</button>
+            <button type="button" className="a-btn sec sm" onClick={rotate}>⟳ Rotate</button>
+            {full && <button type="button" className="a-btn sec sm" aria-pressed={list} onClick={() => setList(!list)}>☰ List</button>}
+          </div>
+          {hint && <div className="a-maphint" role="status">{hint}</div>}
           <MapPanel markers={markers} lines={lines} onPick={onPick} fitKey={fit} focus={focus} height="100%" />
+          </div>
           <Card pad={false} className="a-sidelist-card">
             <div style={{ padding: '0 8px' }}><Tabs tabs={[{ id: 'riders', label: 'Riders', count: riders.length }, { id: 'users', label: 'Users', count: users.length }, { id: 'orders', label: 'Orders', count: orders.length }]} value={tab} onChange={setTab} /></div>
             <div className="a-sidelist" style={{ maxHeight: 'calc(100dvh - 520px)', minHeight: 140 }}>

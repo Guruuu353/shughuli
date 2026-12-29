@@ -1,6 +1,16 @@
 // Well-known Nakuru estates, buildings and landmarks. ALL COORDINATES ARE APPROXIMATE (hand-placed near the area centre):
 // the customer confirms the exact spot with a map pin. [id, name, kind, areaId, lat, lng, parentId?]
 export const PLACES = [
+  // ---- petrol stations, fast food, pharmacies (approximate: confirm each pin on site) ----
+  ['fuel-total-kenyatta', 'TotalEnergies Kenyatta Avenue', 'fuel', 'cbd', -0.3030, 36.0760],
+  ['fuel-shell-george-morara', 'Shell George Morara', 'fuel', 'cbd', -0.2975, 36.0735],
+  ['fuel-rubis-oginga', 'Rubis Oginga Odinga', 'fuel', 'cbd', -0.3052, 36.0705],
+  ['fuel-ola-nairobi-rd', 'Ola Energy Nairobi Road', 'fuel', 'milimani', -0.2990, 36.0830],
+  ['fuel-total-lanet', 'TotalEnergies Lanet', 'fuel', 'lanet', -0.3000, 36.1330],
+  ['fuel-shell-section58', 'Shell Section 58', 'fuel', 'section58', -0.2835, 36.0602],
+  ['food-kenchic-cbd', 'Kenchic Inn Kenyatta Avenue', 'food', 'cbd', -0.3037, 36.0788],
+  ['food-pizza-inn-cbd', 'Pizza Inn / Chicken Inn CBD', 'food', 'cbd', -0.3029, 36.0802],
+  ['food-westside', 'Westside Mall food court', 'food', 'cbd', -0.2986, 36.0784],
   // ---- Naka ----
   ['naka-estate', 'Naka Estate', 'estate', 'naka', -0.2740, 36.0640],
   ['naka-shopping', 'Naka Shopping Centre', 'shop', 'naka', -0.2722, 36.0658, 'naka-estate'],

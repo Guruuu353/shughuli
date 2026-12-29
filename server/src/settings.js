@@ -31,6 +31,8 @@ export const DEFAULT_SETTINGS = {
     mediumItems: 8, heavyItems: 20,                           // item-count thresholds for medium / heavy class
     rushHourSurcharge: 30, rushHours: [[7, 9], [17, 19]],     // local hours [from, to)
     shortTripKm: 2.5,
+    nearbyKm: 1, nearbyDiscountPct: 30,                       // short hop: cheaper base fare
+    stopFee: 60,                                              // multi-stop errands: per extra stop beyond two
   },
   routing: {
     enabled: true, baseUrl: 'https://routing.openstreetmap.de', timeoutMs: 4000, cacheMinutes: 10,
@@ -44,7 +46,13 @@ export const DEFAULT_SETTINGS = {
   commission: { starter: 15, pro: 10, business: 7 },            // % platform keeps of delivery/service price
   tiers: { pro: { minJobs: 25, minRating: 4.5 }, business: { minJobs: 50, minRating: 4.7 } },
   payouts: { minAmount: 500 },
-  orders: { cancelWindowMinutes: 5, dispatchRadiusKm: 8, laundryPrepHours: { standard: 48, express: 24 }, expressMultiplier: 1.25, maxBudgetOverrunPct: 0 },
+  orders: { cancelWindowMinutes: 5,
+    dispatchRadiusKm: 1,            // riders can accept only when this close to the pickup (heavy vehicles x3)
+    dispatchExpandAfterMin: 5, dispatchExpandKm: 5,   // nobody near after N minutes: widen (0 = never widen)
+    nearbyViewKm: 8,                // riders see (locked) jobs up to this far
+    serviceStart: '06:00', serviceEnd: '22:00', minWindowMinutes: 30, minLeadMinutes: 30, maxDaysAhead: 14, dispatchLeadMinutes: 45,
+    maxCashOrder: 20000, riderCashLimit: 5000,        // 0 = no limit
+    laundryPrepHours: { standard: 48, express: 24 }, expressMultiplier: 1.25, maxBudgetOverrunPct: 0 },
   payments: {
     collection: { mode: 'platform', allowSelfCollect: true, directCommission: 'none', riderMayConfirmDirect: false },
     release: { itemsTo: 'pickup_confirmed', pickupCheck: 'optional', requireReceiptCustom: true },

@@ -1,3 +1,4 @@
+import { signInWithPasskey } from '../lib/passkey'
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { api, token, setUnauthorizedHandler } from '../api/client'
 import { resetSocket, getSocket } from '../api/socket'
@@ -36,6 +37,7 @@ export function AuthProvider({ children }) {
     login: (phone, password) => api.post('/auth/login', { phone, password }).then(adopt),
     register: (body) => api.post('/auth/register', body).then(adopt),
     otpLogin: (phone, code) => api.post('/auth/otp/verify', { phone, code }).then(adopt),
+    passkeyLogin: () => signInWithPasskey().then(adopt),
     signOut,
     refresh: () => api.get('/me').then(setUser),
     patchUser: (p) => api.patch('/me', p).then(setUser),

@@ -113,7 +113,7 @@ function WalletsTab() {
     <div className="a-grid a-g2">
       <Card title="Largest wallet balances">{users.loading && !users.data ? <Loading /> : users.error ? <ErrorBox error={users.error} /> : <HBars items={withBal.slice(0, 8).map((u) => ({ label: u.name, value: u.walletBalance }))} fmt={kes} />}</Card>
       <Card title="Cash owed by riders">
-        {cash.loading && !cash.data ? <Loading /> : cash.error ? (cash.error.status === 404 ? <div className="a-note">Cash-on-delivery balances (rider_cash) are tracked by the server, but no admin endpoint exposes or settles them yet (suggested: <span className="mono">GET /admin/rider-cash</span>, <span className="mono">POST /admin/rider-cash/:id/settle</span>).</div> : <ErrorBox error={cash.error} onRetry={cash.reload} />)
+        {cash.loading && !cash.data ? <Loading /> : cash.error ? <ErrorBox error={cash.error} onRetry={cash.reload} />
           : <CashOwed data={cash.data} reload={cash.reload} />}
       </Card>
     </div>
@@ -124,5 +124,5 @@ function CashOwed({ data, reload }) {
   const rows = data.items || []
   if (!rows.length) return <Empty icon="✅" title="No rider owes cash" />
   const settle = async (c) => { const r = await ask({ title: 'Settle cash?', message: `Confirm ${kes(c.amount)} was handed in.`, confirmLabel: 'Settle' }); if (r && await act(() => api.post(`/admin/rider-cash/${c.id}/settle`, {}), 'Settled')) reload() }
-  return <LocalTable columns={[{ key: 'userName', label: 'Rider' }, { key: 'orderId', label: 'Order' }, { key: 'amount', label: 'Owes', align: 'r', render: (c) => kes(c.amount) }, { key: 'a', label: '', noCsv: true, render: (c) => <button className="a-btn sm" onClick={() => settle(c)}>Settle</button> }]} rows={rows} pageSize={8} />
+  return <><p className="sm">Outstanding: <b>{kes(data.owing)}</b></p><LocalTable columns={[{ key: 'name', label: 'Holder', render: (c) => <div><b>{c.name}</b><div className="xs mut">{c.businessName || c.phone}</div></div> }, { key: 'orderId', label: 'Order' }, { key: 'amount', label: 'Owes', align: 'r', render: (c) => kes(c.amount) }, { key: 'a', label: '', noCsv: true, render: (c) => <button className="a-btn sm" onClick={() => settle(c)}>Settle</button> }]} rows={rows} pageSize={8} /></>
 }

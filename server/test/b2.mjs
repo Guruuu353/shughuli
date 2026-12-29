@@ -51,6 +51,8 @@ const dropoff = { name: 'Home', lat: -0.296, lng: 36.07, landmark: 'Gate B' }
 const balance = async (u) => (await sql('select wallet_balance from users where id=$1', [u.id]))[0].wallet_balance
 
 console.log('setup')
+// riders in this suite sit ~1.2 km from the laundry: widen the pickup radius (the 1 km default is covered by b4)
+await sql(`insert into settings(key, value) values ('orders', '{"dispatchRadiusKm": 8}'::jsonb) on conflict (key) do update set value = settings.value || excluded.value`)
 const cust = await mkUser('Cust One'), cust2 = await mkUser('Cust Two')
 const shopU = await mkUser('Shop Owner', ['customer', 'provider']), launU = await mkUser('Laundry Owner', ['customer', 'provider'])
 const r1U = await mkUser('Rider One', ['customer', 'rider']), r2U = await mkUser('Rider Two', ['customer', 'rider'])

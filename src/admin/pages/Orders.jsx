@@ -5,7 +5,7 @@ import { useApi, useSocketEvent } from '../../api/hooks'
 import MapPanel from '../maps'
 import { ApiTable, Badge, Card, Drawer, ErrorBox, Field, KV, Loading, Modal, Page, Status, LocalTable, Empty, dt, dtl, human, kes, num, ago, useAct, useConfirm, useCrumb, useDrawerParam } from '../ui'
 
-const STATUSES = ['pending_payment', 'placed', 'accepted', 'preparing', 'ready', 'assigned', 'picked_up', 'on_the_way', 'picking', 'enroute', 'delivered', 'cancelled']
+const STATUSES = ['pending_payment', 'placed', 'accepted', 'ready', 'assigned', 'picked_up', 'on_the_way', 'delivered', 'cancelled']
 const DONE = ['delivered', 'cancelled']
 
 export default function Orders() {
@@ -52,6 +52,9 @@ function OrderDrawer({ id, onClose, onChanged }) {
   useSocketEvent('rider:pos', (p) => { if (p.orderId === id) setLive(p) })
   useEffect(() => { setLive(null) }, [id])
   const done = o && DONE.includes(o.status)
+  const toCash = async () => {
+    if (await ask({ title: 'Switch to cash?', message: `The rider will collect ${kes(o.total)} on delivery and the order goes out now.`, confirmLabel: 'Switch to cash' }) && await act(() => api.post(`/admin/orders/${id}/cash`), 'Order is now cash on delivery')) { reload(); onChanged() }
+  }
   const cancel = async () => {
     const refund = o.payStatus === 'paid' && o.payMethod !== 'cash'
     const r = await ask({ title: `Cancel order ${o.id}?`, message: refund ? `The customer is refunded ${kes(o.total)} to their wallet automatically.` : 'No money has been collected online, so no refund is issued.', confirmLabel: 'Cancel order', cancelLabel: 'Keep order', danger: true, reason: { label: 'Reason (sent to customer)', required: true } })
@@ -67,7 +70,7 @@ function OrderDrawer({ id, onClose, onChanged }) {
   const lines = o?.pickup?.lat && o?.dropoff?.lat ? [[o.pickup, o.dropoff]] : []
   return (
     <Drawer title={o ? 'Order ' + o.id : 'Order'} sub={o && `${human(o.categoryId)} · placed ${dtl(o.createdAt)}`} onClose={onClose}
-      actions={o && !done && <><button className="a-btn sec" onClick={() => setModal('rider')}>Reassign rider</button><button className="a-btn dsec" onClick={cancel}>Cancel & refund</button></>}>
+      actions={o && !done && <>{o.status === 'pending_payment' && <button className="a-btn" onClick={toCash}>💵 Take cash instead</button>}<button className="a-btn sec" onClick={() => setModal('rider')}>Reassign rider</button><button className="a-btn dsec" onClick={cancel}>Cancel & refund</button></>}>
       {error && !o ? <ErrorBox error={error} onRetry={reload} /> : !o ? <Loading /> : <>
         <div className="a-row a-wrap"><Status s={o.status} /><Status s={o.payStatus} /><Badge>{o.payMethod}</Badge><Badge>{o.mode}</Badge>{o.rush && <Badge tone="amber">rush</Badge>}{o.leg === 'return' && <Badge tone="blue">return leg</Badge>}</div>
         {o.cancelReason && <div className="a-note"><b>Cancelled:</b> {o.cancelReason}</div>}

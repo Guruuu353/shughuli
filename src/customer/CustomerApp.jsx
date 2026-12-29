@@ -9,6 +9,9 @@ import { money } from '../lib/geo'
 import { APP } from '../config/app'
 import { Sheet, Toasts } from '../components/ui'
 import LocationSheet from '../components/LocationSheet'
+import Logo from '../components/Logo'
+import ThemeButton from '../components/ThemeButton'
+import { FingerprintOffer } from '../components/Fingerprint'
 import Home from '../pages/Home'
 import Explore from '../pages/Explore'
 import Feed from '../pages/Feed'
@@ -67,7 +70,7 @@ function LocationReporter() {
     if (!user?.locationConsent) return
     let stop = false
     const send = async () => {
-      try { const g = await locate(); if (!stop) await api.post('/me/location', { lat: g.lat, lng: g.lng, accuracy: Math.min(Math.round(g.accuracy || 0), 100000) }) } catch { /* denied or offline */ }
+      try { const g = await locate({ silent: true }); if (!stop) await api.post('/me/location', { lat: g.lat, lng: g.lng, accuracy: Math.min(Math.round(g.accuracy || 0), 100000) }) } catch { /* denied or offline */ }
     }
     send()
     const iv = setInterval(() => { if (document.visibilityState === 'visible') send() }, 60000)
@@ -106,6 +109,7 @@ export default function CustomerApp() {
   const { data: active } = useMyOrders('active')
   const nActive = (active || []).length
   const hideNav = pathname.startsWith('/order/') || pathname.startsWith('/live/')
+  const immersive = pathname === '/feed' || pathname.startsWith('/live/')
   const askConsent = useCallback(() => { if (user && !user.locationConsent) setConsent(true) }, [user])
   useEffect(() => { window.scrollTo(0, 0) }, [pathname])
   useEffect(() => { document.documentElement.lang = lang }, [lang])
@@ -115,11 +119,11 @@ export default function CustomerApp() {
     ['/orders', '🧾', t('orders')], ['/stations', '🏪', t('stations')], ['/wallet', '👛', t('wallet')], ['/me', '👤', t('me')],
   ]
   return (
-    <div className="app">
+    <div className={'app' + (immersive ? ' immersive' : '')}>
       <a className="skip" href="#main">Skip to content</a>
       <LocationReporter />
       <aside className="side">
-        <Link to="/" className="brand"><span className="logo">✓</span><div><b>{APP.name}</b><small>{APP.city}</small></div></Link>
+        <Link to="/" className="brand"><Logo /><div><b>{APP.name}</b><small>{APP.city}</small></div></Link>
         <nav aria-label="Main">
           {side.map(([to, e, l, end]) => (
             <NavLink key={to} to={to} end={!!end} className={({ isActive }) => (isActive ? 'on' : '')}>
@@ -137,11 +141,12 @@ export default function CustomerApp() {
       <div className="main-col">
         {!online && <div className="offline" role="status">You are offline. Showing what we have; actions will fail until you reconnect.</div>}
         <header className={'topbar ' + (scrolled ? 'condensed' : '')}>
-          <Link to="/" className="tb-logo" aria-label={`${APP.name} home`}><span className="logo">✓</span><b>{APP.name}</b></Link>
+          <Link to="/" className="tb-logo" aria-label={`${APP.name} home`}><Logo /><b>{APP.name}</b></Link>
           <button className="chipbtn tb-area" onClick={() => setPickLoc(true)} aria-label="Change area">📍 <span>{gps ? 'My location' : area.name}</span> ▾</button>
           <form className={'search tb-search ' + (sOpen ? 'open' : '')} role="search" onSubmit={(e) => { e.preventDefault(); setSOpen(false); nav(`/explore?q=${encodeURIComponent(q)}`) }}>
             <span aria-hidden="true">🔎</span><input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('search')} aria-label="Search" />
           </form>
+          <ThemeButton />
           <button className="chipbtn tb-sbtn" onClick={() => setSOpen(!sOpen)} aria-label="Search" aria-expanded={sOpen}>🔎</button>
           {user ? (
             <>
@@ -190,6 +195,7 @@ export default function CustomerApp() {
       {pickLoc && <LocationSheet onClose={() => setPickLoc(false)} onAskConsent={askConsent} />}
       {consent && <ConsentSheet onClose={() => setConsent(false)} />}
       <Welcome />
+      {user && <FingerprintOffer />}
       <Toasts />
     </div>
   )

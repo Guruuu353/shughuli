@@ -13,6 +13,7 @@ import Users from './pages/Users'
 import Providers from './pages/Providers'
 import Orders from './pages/Orders'
 import Payments from './pages/Payments'
+import Leads from './pages/Leads'
 import Reports from './pages/Reports'
 import Promotions from './pages/Promotions'
 import MarketingStudio from './pages/Marketing'
@@ -21,12 +22,12 @@ import { Banners, Moderation, Tickets, Settings, Pages, Audit } from './pages2'
 
 const NAV = [
   ['Overview', [['/admin', 'Dashboard', '📊', null, true], ['/admin/map', 'Live map', '🗺️']]],
-  ['People', [['/admin/users', 'Users', '👥'], ['/admin/providers', 'Providers & riders', '🏪', 'pendingProviders']]],
+  ['People', [['/admin/users', 'Users', '👥'], ['/admin/providers', 'Providers & riders', '🏪', 'pendingProviders'], ['/admin/leads', 'Partner leads', '🤝']]],
   ['Operations', [['/admin/orders', 'Orders', '🧾'], ['/admin/payments', 'Payments', '💳', 'pendingPayouts'], ['/admin/tickets', 'Tickets', '🎧', 'openTickets']]],
   ['Growth', [['/admin/reports', 'Reports', '📈'], ['/admin/banners', 'Banners', '🖼️'], ['/admin/featured', 'Featured products', '⭐'], ['/admin/promotions', 'Promotions', '📢'], ['/admin/marketing', 'Marketing studio', '🎨'], ['/admin/broadcasts', 'Broadcasts', '📨'], ['/admin/moderation', 'Feed moderation', '🛡️', 'openPostReports']]],
   ['System', [['/admin/pages', 'Pages CMS', '📝'], ['/admin/settings', 'Settings', '⚙️'], ['/admin/audit', 'Audit logs', '📜']]],
 ]
-const TITLES = { map: 'Live map', users: 'Users', providers: 'Providers & riders', orders: 'Orders', payments: 'Payments', reports: 'Reports', banners: 'Banners', featured: 'Featured products', promotions: 'Promotions', marketing: 'Marketing studio', broadcasts: 'Broadcasts', moderation: 'Feed moderation', tickets: 'Tickets', settings: 'Settings', pages: 'Pages CMS', audit: 'Audit logs' }
+const TITLES = { map: 'Live map', users: 'Users', providers: 'Providers & riders', leads: 'Partner leads', orders: 'Orders', payments: 'Payments', reports: 'Reports', banners: 'Banners', featured: 'Featured products', promotions: 'Promotions', marketing: 'Marketing studio', broadcasts: 'Broadcasts', moderation: 'Feed moderation', tickets: 'Tickets', settings: 'Settings', pages: 'Pages CMS', audit: 'Audit logs' }
 
 function GlobalSearch() {
   const nav = useNavigate()
@@ -161,6 +162,7 @@ export default function AdminApp() {
             <Route path="map" element={<LiveMap />} />
             <Route path="users" element={<Users />} />
             <Route path="providers" element={<Providers />} />
+            <Route path="leads" element={<Leads />} />
             <Route path="orders" element={<Orders />} />
             <Route path="payments" element={<Payments />} />
             <Route path="reports" element={<Reports />} />

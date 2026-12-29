@@ -5,6 +5,7 @@ import { getSocket } from '../api/socket'
 import { MENUS } from './menus'
 import { CATEGORIES } from './categories'
 import { usePartner } from './ctx'
+import Urgency from '../components/Urgency'
 import { ago, errMsg, money, telLink, useInterval, useToast, waLink, when } from './lib'
 import { Area, Chips, Empty, ErrorBox, Field, Loading, Sheet, Switch, TextIn, Upload } from './ui'
 import { StarterList } from './forms'
@@ -57,6 +58,7 @@ function OrderCard({ o, act, busy, onReject, onComplete }) {
     <div className={'card pt-order st-' + o.status}>
       <div className="row between"><b>#{o.id}</b><span className={'pt-pill ' + (isNew(o) ? 'amber' : o.status === 'cancelled' ? 'red' : o.status === 'delivered' ? 'grey' : 'green')}>{atLaundry(o) ? LAUNDRY_STAGE.at_laundry : STATUS_LABEL[o.status] || o.status}</span></div>
       <div className="muted small">{o.categoryName} · {ago(o.createdAt)}{o.rush ? ' · ⚡ Rush' : ''}{o.laundry?.speed === 'express' ? ' · Express' : ''}</div>
+      <Urgency order={o} />
       {lines.length > 0 && <ul className="pt-lines">{lines.map((l, i) => <li key={i}><span>{l.qty} × {l.name}</span><b>{money(l.price * l.qty)}</b></li>)}</ul>}
       {o.notes && <p className="pt-note">📝 {o.notes}</p>}
       <div className="row between small"><span className="muted">{o.payMethod === 'cash' ? '💵 Cash' : o.payMethod === 'wallet' ? '👛 Wallet' : '📲 M-Pesa'} · {o.payStatus}</span><span>Items {money(o.itemsTotal)}</span></div>

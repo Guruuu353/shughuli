@@ -11,7 +11,8 @@ const r = Router()
 
 const POST_SQL = (uidParam) => `
   select p.id, p.type, p.text, p.media_url, p.poster_url, p.duration_s, p.category_id, p.item_id, p.offer_price, p.expires_at,
-         p.likes_count, p.comments_count, p.shares_count, p.views_count, p.pinned, p.created_at,
+         p.likes_count, p.comments_count, p.shares_count, p.views_count, p.taps_count, p.pinned, p.created_at,
+         (select count(*)::int from follows fc where fc.provider_id = p.provider_id) as followers,
          json_build_object('id', pr.id, 'name', pr.business_name, 'logoUrl', pr.logo_url, 'type', pr.type, 'verified', pr.verified, 'rating', pr.rating_avg) as provider,
          ${uidParam ? `exists(select 1 from post_likes l where l.post_id = p.id and l.user_id = ${uidParam})` : 'false'} as liked,
          ${uidParam ? `exists(select 1 from follows f where f.provider_id = p.provider_id and f.user_id = ${uidParam})` : 'false'} as following
@@ -108,24 +109,51 @@ r.get('/posts/:id/comments', wrap(async (req, res) => {
   if (f.cursor) { params.push(f.cursor); w = `and c.created_at > $2` }
   params.push(f.limit + 1)
   const rows = await q(
-    `select c.id, c.text, c.created_at, json_build_object('id', u.id, 'name', u.name, 'avatarUrl', u.avatar_url) as author
+    `select c.id, c.text, c.created_at, c.parent_id, c.likes_count, json_build_object('id', u.id, 'name', u.name, 'avatarUrl', u.avatar_url) as author,
+            exists(select 1 from comment_likes cl where cl.comment_id = c.id and cl.user_id = $${params.length + 1}::uuid) as liked
        from post_comments c join users u on u.id = c.user_id
-      where c.post_id = $1 and c.status = 'visible' ${w} order by c.created_at asc limit $${params.length}`, params)
+      where c.post_id = $1 and c.status = 'visible' ${w} order by c.created_at asc limit $${params.length}`, [...params, req.user?.id || null])
   const items = rows.slice(0, f.limit)
   res.json({ items, nextCursor: rows.length > f.limit ? new Date(items[items.length - 1].createdAt).toISOString() : null })
 }))
 
 r.post('/posts/:id/comments', requireAuth, wrap(async (req, res) => {
   const id = parse(z.string().uuid(), req.params.id)
-  const b = parse(z.object({ text: z.string().trim().min(1, 'Write a comment').max(500) }), req.body)
+  const b = parse(z.object({ text: z.string().trim().min(1, 'Write a comment').max(500), parentId: z.string().uuid().nullable().optional() }), req.body)
   const p = await activePost(id)
+  let parent = null
+  if (b.parentId) {
+    parent = await one(`select id, parent_id, user_id from post_comments where id = $1 and post_id = $2 and status = 'visible'`, [b.parentId, id])
+    if (!parent) throw notFound('That comment is gone')
+  }
+  // one level of threading: a reply to a reply joins the same thread
+  const threadId = parent ? parent.parentId || parent.id : null
   const c = await tx(async ({ one: o }) => {
-    const c = await o('insert into post_comments(post_id, user_id, text) values ($1,$2,$3) returning id, text, created_at', [id, req.user.id, b.text])
+    const c = await o('insert into post_comments(post_id, user_id, text, parent_id) values ($1,$2,$3,$4) returning id, text, created_at, parent_id, likes_count', [id, req.user.id, b.text, threadId])
     await o('update posts set comments_count = comments_count + 1 where id = $1 returning id', [id])
     return c
   })
-  if (p.ownerId !== req.user.id) notify(p.ownerId, { type: 'post_comment', title: 'New comment on your post', body: b.text.slice(0, 100), data: { postId: id } })
+  if (parent && parent.userId !== req.user.id) notify(parent.userId, { type: 'comment_reply', title: `${req.user.name} replied to you`, body: b.text.slice(0, 100), data: { postId: id } })
+  if (p.ownerId !== req.user.id && p.ownerId !== parent?.userId) notify(p.ownerId, { type: 'post_comment', title: 'New comment on your post', body: b.text.slice(0, 100), data: { postId: id } })
   res.status(201).json({ ...c, author: { id: req.user.id, name: req.user.name, avatarUrl: req.user.avatarUrl } })
+}))
+
+r.post('/comments/:id/like', requireAuth, wrap(async (req, res) => {
+  const id = parse(z.string().uuid(), req.params.id)
+  if (!(await one(`select 1 as x from post_comments where id = $1 and status = 'visible'`, [id]))) throw notFound('Comment not found')
+  const del = await exec('delete from comment_likes where comment_id = $1 and user_id = $2', [id, req.user.id])
+  if (del.rowCount === 0) await exec('insert into comment_likes(comment_id, user_id) values ($1,$2) on conflict do nothing', [id, req.user.id])
+  const row = await one('update post_comments set likes_count = (select count(*) from comment_likes where comment_id = $1) where id = $1 returning likes_count', [id])
+  res.json({ liked: del.rowCount === 0, likesCount: row.likesCount })
+}))
+
+// "Taps": quick repeat appreciation, batched by the app.
+r.post('/posts/:id/tap', requireAuth, wrap(async (req, res) => {
+  const id = parse(z.string().uuid(), req.params.id)
+  const { n } = parse(z.object({ n: z.coerce.number().int().min(1).max(50) }), req.body)
+  await activePost(id)
+  const row = await one('update posts set taps_count = taps_count + $2 where id = $1 returning taps_count', [id, n])
+  res.json({ tapsCount: row.tapsCount })
 }))
 
 r.post('/posts/:id/report', requireAuth, wrap(async (req, res) => {

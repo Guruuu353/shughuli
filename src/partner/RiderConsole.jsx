@@ -4,6 +4,8 @@ import L from 'leaflet'
 import { api } from '../api/client'
 import { useApi, useSocketEvent } from '../api/hooks'
 import { useAuth } from '../auth/AuthProvider'
+import Urgency from '../components/Urgency'
+import { STOP_KINDS } from '../pages/MultiOrder'
 import { usePartner } from './ctx'
 import { alertBeep, bearing, errMsg, fetchRoute, fmtDist, fmtEta, gmapsLink, hav, maneuverIcon, maneuverText, money, snap, speak, store, telLink, unlockAudio, useInterval, useToast, waLink } from './lib'
 import { Empty, ErrorBox, Loading, Sheet, Switch, TextIn, Upload } from './ui'
@@ -135,7 +137,10 @@ export function JobsPage() {
   }, [online, !!pos]) // eslint-disable-line
   useEffect(() => { if (online) load(); else setJobs(null) }, [online, !!pos]) // eslint-disable-line
   useInterval(load, online ? 20000 : 0)
-  useSocketEvent('job:new', (j) => { alertBeep(); toast(`New job nearby: ${j.categoryName}`); setJobs((l) => (l && l.some((x) => x.orderId === j.orderId) ? l : [j, ...(l || [])].sort((a, b) => (a.distanceKm ?? 99) - (b.distanceKm ?? 99)))) })
+  useSocketEvent('job:new', (j) => { alertBeep(); toast(`New job nearby: ${j.categoryName}`); setJobs((l) => [j, ...(l || []).filter((x) => x.orderId !== j.orderId)].sort((a, b) => !!a.locked - !!b.locked || (a.distanceKm ?? 99) - (b.distanceKm ?? 99))) })
+  // as the rider moves, unlock jobs that have come into range
+  const cell = pos ? `${pos.lat.toFixed(3)},${pos.lng.toFixed(3)}` : ''
+  useEffect(() => { if (cell) { const t = setTimeout(load, 6000); return () => clearTimeout(t) } }, [cell]) // eslint-disable-line
   useSocketEvent('job:taken', (j) => setJobs((l) => (l ? l.filter((x) => x.orderId !== j.orderId) : l)))
   const accept = async (j) => {
     setBusy(j.orderId)
@@ -148,12 +153,15 @@ export function JobsPage() {
       <OnlineCard />
       {!online ? <Empty icon="🌙" title="You are offline" text="Switch on above to see delivery jobs near you." /> : err && !jobs ? <ErrorBox error={err} onRetry={load} /> : !jobs ? <Loading text="Looking for jobs near you…" /> : !jobs.length ? <Empty icon="🔎" title="No jobs right now" text="Stay online - new jobs ring and vibrate as soon as they appear." /> : (
         <div className="pt-grid">{jobs.map((j) => (
-          <div key={j.orderId} className="card job pt-job">
+          <div key={j.orderId} className={'card job pt-job' + (j.locked ? ' locked' : '')} data-testid="job-card">
             <div className="row between"><b>{j.categoryName}</b><span className="pt-pill amber" style={{ textTransform: 'none' }}>{j.distanceKm != null ? j.distanceKm + ' km away' : 'nearby'}</span></div>
+            <Urgency order={j} />
+            {j.stops && <div className="small">🗺️ {j.stops.length} stops: {j.stops.map((x) => x.name).join(' → ')}</div>}
             <div className="small">📍 <b>{j.pickup?.name || 'Pickup'}</b>{j.pickup?.landmark ? ' · ' + j.pickup.landmark : ''}</div>
             <div className="small">🏁 <b>{j.dropoff?.name || 'Drop-off'}</b>{j.dropoff?.landmark ? ' · ' + j.dropoff.landmark : ''}</div>
             <div className="row gap8 wrap small muted"><span>Trip {j.km} km</span><span>· {j.mode}</span>{j.rush && <span>· ⚡ Rush</span>}{j.cashToCollect > 0 && <span className="err">· 💵 Collect {money(j.cashToCollect)}</span>}{j.itemsBudget > 0 && <span>· Buy up to {money(j.itemsBudget)}</span>}</div>
-            <div className="row between"><div><span className="muted small">You earn</span><div className="big green"><b>{money(j.earning)}</b></div></div><button className="btn" disabled={!!busy} onClick={() => accept(j)}>{busy === j.orderId ? '…' : 'Accept job'}</button></div>
+            <div className="row between"><div><span className="muted small">You earn</span><div className="big green"><b>{money(j.earning)}</b></div></div><button className="btn" disabled={!!busy || j.locked} onClick={() => accept(j)}>{busy === j.orderId ? '…' : j.locked ? '🔒 Too far' : 'Accept job'}</button></div>
+            {j.locked && <div className="small muted">Ride {j.moveKm} km closer to the pickup to unlock this job (within {j.radiusKm} km).</div>}
           </div>))}</div>
       )}
       {me && <p className="muted small center">{me.activeJobs ? `${me.activeJobs} active job(s)` : ''}</p>}
@@ -269,8 +277,10 @@ export function ActivePage() {
   if (loading && !data) return <div className="page pt-page"><Loading /></div>
   if (error && !data) return <div className="page pt-page"><ErrorBox error={error} onRetry={reload} /></div>
   if (!o) return <div className="page pt-page"><h1 className="h1">Active job</h1><Empty icon="🏍️" title="No active job" text="Accept a job from the Jobs board to start navigating."><button className="btn" onClick={() => nav('/partner/jobs')}>Find jobs</button></Empty></div>
+  const stopIdx = o.stops ? o.stops.findIndex((x) => !x.doneAt) : -1
+  const midStop = stopIdx >= 0 && stopIdx < o.stops.length - 1
   const toPickup = o.status === 'assigned'
-  const dest = toPickup ? o.pickup : o.dropoff
+  const dest = o.stops ? o.stops[stopIdx >= 0 ? stopIdx : o.stops.length - 1] : toPickup ? o.pickup : o.dropoff
   const destOk = dest && Number.isFinite(Number(dest.lat))
   const veh = (o.rider?.vehicle?.modes || [])[0] || o.mode
   const codeAtPickup = !!(o.laundry && o.leg === 'out')
@@ -285,7 +295,13 @@ export function ActivePage() {
       toast(next[0] === 'delivered' ? 'Delivered - well done!' : 'Updated'); setSheet(null); reload()
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
+  const doneStop = async (body) => {
+    setBusy(true)
+    try { await api.post(`/rider/orders/${o.id}/stops/${stopIdx}`, { ...body, ...(pos ? { lat: pos.lat, lng: pos.lng } : {}) }); toast('Stop done'); setSheet(null); reload() } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+  }
   const press = () => {
+    if (midStop) return setSheet('stop')
+    if (o.stops) return setSheet('deliver')
     if (o.status === 'assigned' && (codeAtPickup || budgeted)) return setSheet('pickup')
     if (next[0] === 'delivered') return setSheet('deliver')
     advance()
@@ -297,13 +313,16 @@ export function ActivePage() {
       {!online && <div className="pill-note">You are offline - go online (Jobs tab) so your position is shared with the customer.</div>}
       <div className="pt-activegrid">
         <div>
-          {destOk ? <NavMap pos={pos} dest={dest} mode={veh} destEmoji={toPickup ? '📦' : '🏁'} destLabel={dest.name} /> : <div className="card">This job has no map location. Use the address below.</div>}
+          {destOk ? <NavMap pos={pos} dest={dest} mode={veh} destEmoji={o.stops ? STOP_KINDS[dest.kind]?.emoji : toPickup ? '📦' : '🏁'} destLabel={dest.name} /> : <div className="card">This job has no map location. Use the address below.</div>}
           {destOk && <div className="row gap8 pt-deeplinks"><a className="btn ghost sm grow" href={gmapsLink(dest, veh)} target="_blank" rel="noreferrer">Open Google Maps</a><a className="btn ghost sm grow" href={`https://waze.com/ul?ll=${dest.lat},${dest.lng}&navigate=yes`} target="_blank" rel="noreferrer">Open Waze</a></div>}
         </div>
         <div className="stack">
           <div className="card stack">
             <div className="row between"><b>#{o.id} · {o.categoryName}</b><span className="pt-pill cap green">{o.mode}</span></div>
-            <ol className="pt-flow">{FLOW.map(([k, l], i) => <li key={k} className={i < stepIdx ? 'done' : i === stepIdx ? 'now' : ''}><span>{i < stepIdx ? '✓' : i + 1}</span>{l}</li>)}</ol>
+            <Urgency order={o} />
+            {o.stops ? <ol className="stoplist">{o.stops.map((x, i) => (
+              <li key={i} className={x.doneAt ? 'done' : ''}><span className="stopnum">{x.doneAt ? '✓' : i + 1}</span><span>{STOP_KINDS[x.kind]?.emoji} <b>{x.name}</b><small>{x.landmark}{x.budget ? ` · up to ${money(x.budget)}` : ''}</small>{i === stopIdx && x.instructions && <small>📝 {x.instructions}</small>}{i === stopIdx && x.contactPhone && <a className="linkbtn" href={telLink(x.contactPhone)}>📞 {x.contactName || x.contactPhone}</a>}</span></li>))}</ol>
+              : <ol className="pt-flow">{FLOW.map(([k, l], i) => <li key={k} className={i < stepIdx ? 'done' : i === stepIdx ? 'now' : ''}><span>{i < stepIdx ? '✓' : i + 1}</span>{l}</li>)}</ol>}
             <div className="small"><b>{toPickup ? '📦 Pickup' : '🏁 Drop-off'}:</b> {dest?.name}{dest?.landmark ? ' · ' + dest.landmark : ''}</div>
             {!toPickup && o.pickup && <div className="small muted">From {o.pickup.name}</div>}
             {o.notes && <p className="pt-note">📝 {o.notes}</p>}
@@ -316,14 +335,27 @@ export function ActivePage() {
             {o.cashToCollect > 0 && <div className="pt-cash">💵 Collect <b>{money(o.cashToCollect)}</b> cash from the customer on delivery</div>}
             {budgeted && toPickup && <div className="small muted">Buy items up to {money(o.quote.budget)}. Upload the receipt at pickup.</div>}
             <div className="row between small"><span className="muted">You earn</span><b className="green">{money(o.earning)}</b></div>
-            {next && <button className="btn lg full" disabled={busy} onClick={press}>{next[1]}</button>}
+            {next && <button className="btn lg full" disabled={busy} onClick={press}>{midStop ? `Done: ${dest.name}` : o.stops ? 'Complete delivery' : next[1]}</button>}
             {o.status === 'assigned' && <button className="linkbtn" style={{ color: 'var(--red)' }} onClick={release}>Release this job</button>}
           </div>
         </div>
       </div>
+      {sheet === 'stop' && <StopSheet o={o} stop={dest} busy={busy} onClose={() => setSheet(null)} onGo={doneStop} />}
       {sheet === 'pickup' && <PickupSheet o={o} codeAtPickup={codeAtPickup} budgeted={budgeted} busy={busy} onClose={() => setSheet(null)} onGo={advance} />}
       {sheet === 'deliver' && <DeliverSheet o={o} busy={busy} onClose={() => setSheet(null)} onGo={advance} codeNeeded={!codeAtPickup} />}
     </div>
+  )
+}
+function StopSheet({ o, stop, busy, onClose, onGo }) {
+  const [spent, setSpent] = useState(''), [receipt, setReceipt] = useState('')
+  const pays = stop.budget > 0
+  const needReceipt = pays && o.payMethod !== 'cash' && Number(spent) > 0
+  return (
+    <Sheet title={stop.name} onClose={onClose}>
+      {stop.instructions && <p className="pt-note">📝 {stop.instructions}</p>}
+      {pays && <><TextIn label="What you paid here (KES)" type="number" min="0" value={spent} onChange={setSpent} hint={`Budget ${money(stop.budget)}`} /><Upload label={needReceipt ? 'Receipt photo (required)' : 'Receipt photo'} value={receipt} onChange={setReceipt} capture="environment" /></>}
+      <button className="btn full lg" disabled={busy || (pays && spent === '') || (needReceipt && !receipt)} onClick={() => onGo({ ...(pays ? { spent: Number(spent) } : {}), ...(receipt ? { receiptUrl: receipt } : {}) })}>{busy ? 'Saving…' : 'Stop done, next'}</button>
+    </Sheet>
   )
 }
 function PickupSheet({ o, codeAtPickup, budgeted, busy, onClose, onGo }) {

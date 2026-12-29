@@ -157,6 +157,7 @@ r.post('/password/reset', otpLimit, wrap(async (req, res) => {
   if (!u || u.status !== 'active') throw new AppError(400, 'invalid_code', 'That code is wrong or has expired')
   await checkOtp(b.phone, 'reset', b.code)
   await exec('update users set password_hash = $1, phone_verified = true, updated_at = now() where id = $2', [await hashPassword(b.password), u.id])
+  await exec('delete from passkeys where user_id = $1', [u.id])
   await audit(req, 'auth.password_reset', 'user', u.id, {}, { actor: u })
   res.json({ ok: true })
 }))

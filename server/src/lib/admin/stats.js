@@ -13,7 +13,7 @@ r.get('/stats', wrap(async (req, res) => {
     `select count(*) filter (where status <> 'pending_payment') as orders,
             count(*) filter (where status = 'delivered') as delivered,
             count(*) filter (where status = 'cancelled') as cancelled,
-            count(*) filter (where status in ('placed','accepted','picking','enroute')) as active,
+            count(*) filter (where status in ('placed','accepted','ready','assigned','picked_up','on_the_way')) as active,
             coalesce(sum(total) filter (where status not in ('cancelled','pending_payment')), 0) as gmv,
             coalesce(sum(platform_fee) filter (where status = 'delivered'), 0) as revenue,
             coalesce(sum(rider_earning) filter (where status = 'delivered'), 0) as rider_earnings,
@@ -54,10 +54,10 @@ r.get('/live-map', wrap(async (_req, res) => {
        join lateral (select * from rider_pings where provider_id = pr.id and at > now() - interval '10 minutes' order by at desc limit 1) pg on true
       where pr.type in ('rider','mover') and pr.online and pr.status = 'approved'`)
   const orders = await q(
-    `select o.id, o.status, o.category_id, o.mode, o.total, o.pickup, o.dropoff, o.rider_id, o.provider_id, o.customer_id, o.created_at,
+    `select o.id, o.status, o.category_id, o.mode, o.total, o.pickup, o.dropoff, o.stops, o.scheduled_from, o.scheduled_to, o.rider_id, o.provider_id, o.customer_id, o.created_at,
             u.name as customer_name
        from orders o join users u on u.id = o.customer_id
-      where o.status in ('placed','accepted','picking','enroute') order by o.created_at desc limit 500`)
+      where o.status in ('placed','accepted','ready','assigned','picked_up','on_the_way') order by o.created_at desc limit 500`)
   res.json({ users, riders, orders, at: new Date().toISOString() })
 }))
 

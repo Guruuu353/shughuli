@@ -6,6 +6,7 @@ import { one, exec } from '../db.js'
 // Server -> client: live:viewers {id,count}, live:message, live:viewer-joined {id,viewerId} (host only), live:ended,
 // live:offer/answer/ice {id, from, ...}.
 const hosts = new Map() // liveId -> host socket id
+const REACTIONS = ['❤️', '🔥', '👏', '😂', '😍', '🎉', '💯', '🙏']
 const UUID = /^[0-9a-f-]{36}$/i
 
 export default ({ io, socket, user, rt }) => {
@@ -55,6 +56,15 @@ export default ({ io, socket, user, rt }) => {
       rt.live(p.id, 'live:message', m)
       ack?.({ ok: true })
     } catch { ack?.({ error: 'server' }) }
+  })
+
+  // floating reactions and taps: not stored, lightly rate limited per socket
+  let reacts = 0, reactAt = 0
+  socket.on('live:react', (p) => {
+    if (!rooms.has(p?.id) || !REACTIONS.includes(p?.emoji)) return
+    if (Date.now() - reactAt > 1000) { reactAt = Date.now(); reacts = 0 }
+    if (++reacts > 8) return
+    rt.live(p.id, 'live:reaction', { id: p.id, emoji: p.emoji, name: user?.name || null })
   })
 
   for (const ev of ['live:offer', 'live:answer', 'live:ice']) {

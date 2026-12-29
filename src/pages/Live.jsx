@@ -5,9 +5,10 @@ import { api } from '../api/client'
 import { getSocket } from '../api/socket'
 import { useAuth } from '../auth/AuthProvider'
 import { useStore } from '../lib/store'
-import { money } from '../lib/geo'
 import { Empty, ErrorBox, Skeleton } from '../components/ui'
 import { useSocketEvent } from '../api/hooks'
+import { EMOJI, useHearts, isSticker } from '../components/Social'
+import { Avatar, shareLink } from '../components/ui'
 
 export function LiveList() {
   const { data, loading, error, reload } = useApi('/live')
@@ -41,6 +42,11 @@ export function LiveView() {
   const video = useRef(null)
   const chatEnd = useRef(null)
   const pcRef = useRef(null)
+  const [hearts, pop] = useHearts()
+  const [muted, setMuted] = useState(true)
+  const [following, setFollowing] = useState(false)
+  const sentAt = useRef(0)
+  useSocketEvent('live:reaction', (p) => { if (p.id === id) pop(p.emoji) })
 
   useEffect(() => { if (s) { setMsgs(s.messages || []); setViewers(s.viewersNow); setEnded(s.status !== 'live') } }, [s])
   useEffect(() => { chatEnd.current?.scrollIntoView({ block: 'nearest' }) }, [msgs.length])
@@ -90,23 +96,49 @@ export function LiveView() {
     getSocket().emit('live:chat', { id, text: t }, (ack) => { if (ack?.error) api.post(`/live/${id}/message`, { text: t }).catch((er) => toast(er.message, 'err')) })
   }
 
+  const react = (emoji) => {
+    if (Date.now() - sentAt.current < 140) return
+    sentAt.current = Date.now()
+    getSocket().emit('live:react', { id, emoji })
+  }
+  const follow = async () => {
+    if (!user) return nav(`/login?next=${encodeURIComponent('/live/' + id)}`)
+    try { const r = await api.post(`/follow/${s.provider.id}`); setFollowing(r.following) } catch (e) { toast(e.message, 'err') }
+  }
+
   if (loading && !s) return <div className="page"><Skeleton h={300} /></div>
   if (error) return <div className="page"><button className="back" onClick={() => nav('/live')}>← Live</button><ErrorBox error={error} /></div>
   if (!s) return null
   return (
-    <div className="page wide">
-      <button className="back" onClick={() => nav('/live')}>← Live</button>
-      <div className="row between"><h1 className="h1">{s.title}</h1>{!ended && <span className="live-tag">● LIVE · {viewers}</span>}</div>
-      <Link to={`/p/${s.provider.id}`} className="muted">{s.provider.name} ›</Link>
-      <div className="player">
-        {ended ? <div className="center"><div style={{ fontSize: 40 }}>🏁</div><b>This live session has ended</b></div>
-          : s.transport === 'embed' && s.embedUrl ? <iframe title={s.title} src={s.embedUrl} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen style={{ border: 0, width: '100%', height: '100%' }} />
-            : (<><video ref={video} autoPlay playsInline controls muted style={{ width: '100%', height: '100%', background: '#000', display: vstate === 'playing' ? 'block' : 'none' }} />
-              {vstate !== 'playing' && <div className="center pad">{vstate === 'connecting' ? <><div className="spinner" style={{ margin: '0 auto 10px' }} /><p>Connecting to the stream…</p></> : <><div style={{ fontSize: 40 }}>📡</div><p><b>The host isn’t streaming video yet.</b></p><p className="small">You can still chat. We’ll connect automatically when they start.</p></>}</div>}</>)}
+    <div className="liveroom" data-testid="live-room">
+      <div className="live-stage" onClick={() => !ended && react('❤️')}>
+        {ended ? <div className="slide-text"><span style={{ fontSize: 56 }}>🏁</span><b>This live session has ended</b><Link className="btn" to="/feed">Back to the feed</Link></div>
+          : s.transport === 'embed' && s.embedUrl ? <iframe title={s.title} src={s.embedUrl} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen />
+            : (<><video ref={video} autoPlay playsInline muted={muted} style={{ display: vstate === 'playing' ? 'block' : 'none' }} />
+              {vstate !== 'playing' && <div className="slide-text">{vstate === 'connecting' ? <><div className="spinner" /><p>Connecting to the stream…</p></> : <><span style={{ fontSize: 48 }}>📡</span><p><b>The host isn’t streaming video yet.</b></p><p className="small">You can still chat. We’ll connect automatically when they start.</p></>}</div>}</>)}
       </div>
-      <div className="livechat" aria-live="polite">{msgs.length === 0 && <span className="muted small">No messages yet.</span>}{msgs.map((m) => <div key={m.id} className="small"><b>{m.name}</b> {m.text}</div>)}<div ref={chatEnd} /></div>
-      {!ended && <form className="row gap8" onSubmit={send}><input value={text} onChange={(e) => setText(e.target.value)} maxLength={300} placeholder={user ? 'Say something…' : 'Sign in to chat'} aria-label="Chat message" /><button className="btn sm">Send</button></form>}
-      {(s.productIds || []).length > 0 && <Link className="btn ghost full" to={`/p/${s.provider.id}`}>See products from {s.provider.name}</Link>}
+      {hearts}
+      <header className="live-top">
+        <button type="button" className="glass" onClick={() => nav('/feed')} aria-label="Close">✕</button>
+        <Link to={`/p/${s.provider.id}`} className="glass live-host"><Avatar src={s.provider.logoUrl} emoji="🎥" size={32} /><span><b>{s.provider.name}</b><small>{s.title}</small></span></Link>
+        <button type="button" className="btn sm" onClick={follow}>{following ? '✓ Following' : '＋ Follow'}</button>
+        {!ended && <span className="live-tag">● {viewers}</span>}
+      </header>
+      <div className="live-bottom">
+        <div className="live-msgs" aria-live="polite">{msgs.map((m) => <div key={m.id} onClick={() => { setText(`@${m.name.split(' ')[0]} `) }}><b>{m.name}</b> <span className={isSticker(m.text) ? 'sticker' : ''}>{m.text}</span></div>)}<div ref={chatEnd} /></div>
+        {!ended && (
+          <>
+            <div className="emojibar glassy">{EMOJI.map((e) => <button type="button" key={e} onClick={() => react(e)} aria-label={`React ${e}`}>{e}</button>)}</div>
+            <form className="row gap8" onSubmit={send}>
+              <input value={text} onChange={(e) => setText(e.target.value)} maxLength={300} placeholder={user ? 'Say something… (tap a name to reply)' : 'Sign in to chat'} aria-label="Chat message" />
+              <button className="btn sm">Send</button>
+              {s.transport !== 'embed' && <button type="button" className="glass" onClick={() => { setMuted(!muted); video.current?.play?.().catch(() => {}) }} aria-label={muted ? 'Turn sound on' : 'Mute'}>{muted ? '🔇' : '🔊'}</button>}
+              <button type="button" className="glass" onClick={() => shareLink({ title: s.title, text: s.provider.name, url: location.href }, toast)} aria-label="Share">↗️</button>
+              <Link className="glass" to={`/p/${s.provider.id}`} aria-label="Shop products">🛒</Link>
+            </form>
+          </>
+        )}
+      </div>
     </div>
   )
 }

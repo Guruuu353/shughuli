@@ -8,6 +8,8 @@ import { orderCode, handoverCode } from './ids.js'
 import { AppError, conflict, forbidden, notFound, invalid } from './errors.js'
 import { initiateStk } from './mpesa.js'
 import { releaseItems, autoPayout } from './payflow.js'
+import { urgencyOf, windowText } from './schedule.js'
+import { haversine } from './geo.js'
 
 // Order state machine, money movements and dispatch. Used by routes/orders|provider|rider|payments and realtime/orders.
 // placed -> accepted -> ready -> assigned -> picked_up -> on_the_way -> delivered | cancelled   (pending_payment before placed)
@@ -34,7 +36,7 @@ const ORDER_SELECT = `
   select o.*, cat.kind as cat_kind, cat.name as cat_name, cat.flow_type,
     p.business_name as provider_name, p.phone as provider_phone, p.user_id as provider_user_id, p.logo_url as provider_logo, p.payment as provider_payment, p.lat as provider_lat, p.lng as provider_lng,
     r.user_id as rider_user_id, r.last_lat as rider_lat, r.last_lng as rider_lng, r.vehicle as rider_vehicle, r.rating_avg as rider_rating, r.type as rider_type,
-    ru.name as rider_name, ru.phone as rider_phone, cu.name as customer_name, cu.phone as customer_phone
+    ru.name as rider_name, ru.phone as rider_phone, cu.alert_radius_m as user_alert_radius_m, cu.name as customer_name, cu.phone as customer_phone
   from orders o
   join categories cat on cat.id = o.category_id
   join users cu on cu.id = o.customer_id
@@ -62,7 +64,7 @@ export function shapeOrder(o, v = {}, events) {
     id: o.id, categoryId: o.categoryId, categoryName: o.catName, kind: o.catKind, leg: o.leg, parentId: o.parentId,
     status: o.status, providerStatus: o.providerStatus, mode: o.mode, shop: o.shop, pickup: o.pickup, dropoff: o.dropoff,
     lines: o.lines, extras: o.extras, itemsTotal: o.itemsTotal, notes: o.notes, rideNotes: o.rideNotes, subs: o.subs,
-    when: { day: o.whenDay, slot: o.whenSlot }, rush: o.rush, quote: o.quote, total: o.total,
+    when: { day: o.whenDay, slot: o.whenSlot, from: o.scheduledFrom, to: o.scheduledTo }, urgency: urgencyOf(o), stops: o.stops || null, flow: o.flowType, rush: o.rush, quote: o.quote, total: o.total,
     payMethod: o.payMethod, payStatus: o.payStatus, laundry: o.laundry, routeKm: o.routeKm,
     actualItemsTotal: o.actualItemsTotal, receiptUrl: o.receiptUrl, proofUrl: o.proofUrl, cancelReason: o.cancelReason,
     createdAt: o.createdAt, updatedAt: o.updatedAt, acceptedAt: o.acceptedAt, readyAt: o.readyAt, assignedAt: o.assignedAt,
@@ -82,6 +84,7 @@ export function shapeOrder(o, v = {}, events) {
     if (live && (isCustomer || isAdmin) && o.riderLat != null) out.rider.position = { lat: o.riderLat, lng: o.riderLng }
   }
   if (isCustomer || isAdmin) out.handoverCode = o.handoverCode
+  if (isCustomer || isAdmin) out.alertRadiusM = o.alertRadiusM ?? o.userAlertRadiusM ?? 1000
   if ((isRider && o.riderId) || (isProvider && o.status !== 'placed') || isAdmin) out.customer = { name: o.customerName, phone: o.customerPhone }
   if (isProvider) out.earning = o.providerEarning
   if (isRider) { out.earning = o.riderEarning; out.cashToCollect = o.payMethod === 'cash' ? o.total - cashRefund(o) : 0 }
@@ -110,7 +113,7 @@ function autoMsgs(o) {
     case 'placed':
       if (o.providerStatus === 'pending') {
         m.customer = [`Order ${o.id} placed`, `Waiting for ${who} to confirm.`]
-        m.provider = [`New order ${o.id}`, `${kes(o.total)} - ${(o.lines || []).length} item(s). Please accept or reject.`]
+        m.provider = [o.scheduledFrom ? `New order ${o.id} for ${windowText(o)}` : `New order ${o.id} · ASAP`, `${kes(o.total)} - ${(o.lines || []).length} item(s). Please accept or reject.`]
       }
       break
     case 'accepted': m.customer = [`${who} accepted order ${o.id}`, 'They are preparing it now.']; break
@@ -392,19 +395,39 @@ const pickupDist = (a, b) => sqlDistKm(`(o.pickup->>'lat')::float8`, `(o.pickup-
 
 export function jobShape(o, distanceKm, s, tier = 'starter') {
   const gross = (o.quote?.delivery || 0) + (o.quote?.night || 0)
+  const radius = radiusFor(o, s)
   return {
     orderId: o.id, categoryId: o.categoryId, categoryName: o.catName, leg: o.leg, mode: o.mode, pickup: o.pickup, dropoff: o.dropoff,
-    km: o.routeKm, distanceKm: distanceKm == null ? null : Math.round(distanceKm * 10) / 10, rush: o.rush,
+    km: o.routeKm, distanceKm: distanceKm == null ? null : Math.round(distanceKm * 100) / 100, rush: o.rush,
     earning: gross - Math.round((gross * pct(s, tier)) / 100), payMethod: o.payMethod,
     cashToCollect: o.payMethod === 'cash' ? o.total : 0, itemsBudget: o.providerId ? 0 : o.quote?.budget || 0, createdAt: o.createdAt,
+    when: { day: o.whenDay, slot: o.whenSlot, from: o.scheduledFrom, to: o.scheduledTo }, urgency: urgencyOf(o),
+    stops: o.stops ? o.stops.map((x) => ({ kind: x.kind, name: x.name })) : null,
+    radiusKm: radius, locked: distanceKm != null && distanceKm > radius, moveKm: distanceKm != null && distanceKm > radius ? +(distanceKm - radius).toFixed(2) : 0,
   }
 }
 
-// Offer a ready order to approved + online riders within radius of the pickup (nearest first). Returns count notified.
+// How close (km) a rider must be to take this order. It widens only when nobody has taken it for a while.
+export function radiusFor(o, s, now = Date.now()) {
+  const c = s.orders, heavy = HEAVY_MODES.includes(o.mode) ? 3 : 1
+  let r = Number(c.dispatchRadiusKm)
+  if (c.dispatchExpandAfterMin > 0 && o.readyAt) {
+    const opens = o.scheduledFrom ? new Date(o.scheduledFrom).getTime() - c.dispatchLeadMinutes * 60_000 : 0
+    const waiting = now - Math.max(new Date(o.readyAt).getTime(), opens)
+    if (waiting >= c.dispatchExpandAfterMin * 60_000) r = Math.max(r, Number(c.dispatchExpandKm))
+  }
+  return +(r * heavy).toFixed(2)
+}
+
+// booked for later: don't ring riders until the window is near (they can still claim it from the board)
+export const inDispatchWindow = (o, s, now = Date.now()) => !o.scheduledFrom || new Date(o.scheduledFrom).getTime() - now <= s.orders.dispatchLeadMinutes * 60_000
+
+// Offer a ready order to approved + online riders near the pickup (nearest first). Returns count notified.
 export async function dispatch(o) {
   if (!o || o.status !== 'ready' || o.riderId || o.catKind === 'service') return 0
   const s = await getSettings()
-  const radius = Number(s.orders.dispatchRadiusKm) * (HEAVY_MODES.includes(o.mode) ? 3 : 1)
+  if (!inDispatchWindow(o, s)) return 0
+  const radius = radiusFor(o, s)
   const pl = Number(o.pickup?.lat), pg = Number(o.pickup?.lng)
   if (!Number.isFinite(pl) || !Number.isFinite(pg)) return 0
   const riders = await q(
@@ -415,13 +438,14 @@ export async function dispatch(o) {
         and ${sqlDistKm('p.last_lat', 'p.last_lng', '$1::float8', '$2::float8')} <= $4
       order by dist asc limit 25`, [pl, pg, o.mode, radius])
   for (const r of riders) rt.user(r.userId, 'job:new', jobShape(o, r.dist, s, r.tier))
+  await exec(`update orders set alerts = alerts || jsonb_build_object('dispatched', $2::float8) where id = $1`, [o.id, radius])
   return riders.length
 }
 
-// Open jobs for a rider, nearest pickup first.
+// Open jobs for a rider: takeable ones first, then nearby ones that stay locked until the rider is close enough.
 export async function openJobs(rider, pos) {
   const s = await getSettings()
-  const base = Number(s.orders.dispatchRadiusKm)
+  const view = Math.max(Number(s.orders.nearbyViewKm), Number(s.orders.dispatchRadiusKm))
   const modes = Array.isArray(rider.vehicle?.modes) && rider.vehicle.modes.length ? rider.vehicle.modes : null
   const rows = await q(
     `select o.*, cat.name as cat_name, ${pickupDist('$1::float8', '$2::float8')} as dist
@@ -429,8 +453,8 @@ export async function openJobs(rider, pos) {
       where o.status = 'ready' and o.rider_id is null and o.pay_status in ('paid','cod') and cat.kind <> 'service'
         and ($3::text[] is null or o.mode = any($3::text[]))
         and ${pickupDist('$1::float8', '$2::float8')} <= case when o.mode in ('pickup','canter') then $4::float8 * 3 else $4::float8 end
-      order by dist asc, o.created_at asc limit 30`, [pos.lat, pos.lng, modes, base])
-  return rows.map((o) => jobShape(o, o.dist, s, rider.tier))
+      order by dist asc, o.created_at asc limit 40`, [pos.lat, pos.lng, modes, view])
+  return rows.map((o) => jobShape(o, o.dist, s, rider.tier)).sort((a, b) => a.locked - b.locked || a.distanceKm - b.distanceKm)
 }
 
 export async function riderAccept(orderId, rider) {
@@ -440,6 +464,16 @@ export async function riderAccept(orderId, rider) {
   if (Array.isArray(veh) && veh.length && !veh.includes(o.mode)) throw invalid('Your vehicle cannot take this job', { mode: `Needs ${o.mode}` })
   const busy = await one(`select count(*)::int as n from orders where rider_id = $1 and status = any($2::text[])`, [rider.id, RIDER_ACTIVE])
   if (busy.n >= 2) throw conflict('Finish your current jobs before taking another')
+  const s = await getSettings()
+  const here = await one('select last_lat, last_lng from providers where id = $1', [rider.id])
+  if (here?.lastLat == null) throw conflict('Go online and share your location first')
+  const dist = haversine({ lat: here.lastLat, lng: here.lastLng }, { lat: Number(o.pickup.lat), lng: Number(o.pickup.lng) })
+  const radius = radiusFor(o, s)
+  if (dist > radius) throw conflict(`You are ${dist.toFixed(1)} km from the pickup. Get within ${radius} km to take this job.`)
+  if (o.payMethod === 'cash' && s.orders.riderCashLimit > 0) {
+    const owe = await one(`select coalesce(sum(amount),0)::int as n from rider_cash where user_id = $1 and status = 'owing'`, [rider.userId])
+    if (owe.n >= s.orders.riderCashLimit) throw conflict(`Hand in the KES ${owe.n} cash you are holding before taking more cash jobs`)
+  }
   const row = await transition(orderId, { from: ['ready'], to: 'assigned', actor: { id: rider.userId }, guard: 'rider_id is null', set: { rider_id: rider.id, vehicle_snap: rider.vehicle?.plate || rider.vehicle?.modes?.length ? { ...rider.vehicle, mode: rider.vehicle?.modes?.[0] } : null } })
   if (!row) throw conflict('This job was already taken')
   rt.riders('job:taken', { orderId, riderId: rider.id })
@@ -470,6 +504,8 @@ export async function riderProgress(o, rider, status, { code, actualItemsTotal, 
   const actor = { id: rider.userId }
   if (o.riderId !== rider.id) throw forbidden('This is not your job')
   const s = await getSettings()
+  if (o.stops && status !== 'delivered') throw conflict('Tick off the stops one by one on this errand')
+  if (o.stops && o.stops.slice(0, -1).some((x) => !x.doneAt)) throw conflict('Finish the earlier stops first')
   if (status === 'picked_up') {
     if (codeStage(o) === 'picked_up') await checkCode(o, code)
     else if (o.providerId && o.catKind !== 'service') {
@@ -591,13 +627,70 @@ export async function finishDelivery(o, { actor, lat = null, lng = null, from })
 // ---------- rider position ----------
 export async function recordPing(rider, { lat, lng, heading = null, speed = null, accuracy = null }) {
   await exec('update providers set last_lat = $2, last_lng = $3, last_ping_at = now() where id = $1', [rider.id, lat, lng])
-  const active = await q('select id, customer_id from orders where rider_id = $1 and status = any($2::text[]) order by assigned_at', [rider.id, RIDER_ACTIVE])
+  const active = await q(`select o.id, o.customer_id, o.status, o.pickup, o.dropoff, o.provider_id, coalesce(o.alert_radius_m, u.alert_radius_m) as radius_m
+    from orders o join users u on u.id = o.customer_id where o.rider_id = $1 and o.status = any($2::text[]) order by o.assigned_at`, [rider.id, RIDER_ACTIVE])
   const payload = { riderId: rider.id, lat, lng, heading, speed, at: new Date().toISOString() }
   if (active.length) {
     await exec('insert into rider_pings(provider_id, order_id, lat, lng, heading, speed, accuracy) values ($1,$2,$3,$4,$5,$6,$7)', [rider.id, active[0].id, lat, lng, heading, speed, accuracy])
     for (const o of active) rt.room([`order:${o.id}`, `user:${o.customerId}`], 'rider:pos', { orderId: o.id, ...payload })
+    for (const o of active) await proximity(o, { lat, lng }).catch((e) => console.error('[proximity]', e.message))
   }
   rt.admin('rider:pos', { orderId: active[0]?.id || null, ...payload })
+}
+
+// Claim an alert exactly once per order.
+export async function claimAlert(orderId, key) {
+  return !!(await one(`update orders set alerts = alerts || jsonb_build_object($2::text, now()) where id = $1 and not (alerts ? $2::text) returning id`, [orderId, key]))
+}
+
+async function proximity(o, pos) {
+  const toM = (p) => Math.round(haversine(pos, { lat: Number(p.lat), lng: Number(p.lng) }) * 1000)
+  if (o.status === 'assigned') {
+    const m = toM(o.pickup)
+    if (o.providerId && m <= 400 && (await claimAlert(o.id, 'nearShop'))) {
+      const p = await one('select user_id from providers where id = $1', [o.providerId])
+      await notify(p.userId, { type: 'order', title: `Rider arriving for ${o.id}`, body: 'Have the order ready at the counter.', data: { orderId: o.id } })
+    }
+    return
+  }
+  const radius = Number(o.radiusM) || 0
+  const m = toM(o.dropoff)
+  if (radius > 0 && m <= radius && (await claimAlert(o.id, 'near'))) {
+    const text = m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.max(50, Math.round(m / 50) * 50)} m`
+    rt.user(o.customerId, 'rider:near', { orderId: o.id, meters: m })
+    await notify(o.customerId, { type: 'order', title: 'Your rider is nearby', body: `About ${text} away with order ${o.id}. Have your code ready.`, data: { orderId: o.id, meters: m } })
+  }
+}
+
+// Multi-stop errand: the rider ticks off each stop in order. The last stop is completed by delivery with the handover code.
+export async function completeStop(o, rider, idx, { spent, receiptUrl, lat, lng }) {
+  if (o.riderId !== rider.id) throw forbidden('This is not your job')
+  if (!o.stops) throw conflict('This errand has no stops')
+  if (!['assigned', 'picked_up', 'on_the_way'].includes(o.status)) throw conflict('This order is not in progress')
+  if (idx < 0 || idx >= o.stops.length - 1) throw invalid('Use "Delivered" for the last stop', { stop: 'Last stop' })
+  if (o.stops[idx].doneAt) throw conflict('That stop is already done')
+  if (o.stops.slice(0, idx).some((x) => !x.doneAt)) throw conflict('Finish the earlier stops first')
+  const s = await getSettings()
+  const stop = o.stops[idx]
+  if (stop.budget > 0) {
+    if (spent == null) throw invalid('Enter what you paid at this stop', { spent: 'Required' })
+    const cap = Math.floor(stop.budget * (1 + Number(s.orders.maxBudgetOverrunPct || 0) / 100))
+    if (spent > cap) throw invalid(`That is more than the customer's budget for this stop (${kes(cap)})`, { spent: `Max ${cap}` })
+    if (spent > 0 && !receiptUrl && o.payMethod !== 'cash' && s.payments.release.requireReceiptCustom) throw invalid('Add a photo of the receipt', { receiptUrl: 'Required' })
+  }
+  const stops = o.stops.map((x, i) => (i === idx ? { ...x, doneAt: new Date().toISOString(), spent: stop.budget > 0 ? spent : 0, receiptUrl: receiptUrl || null } : x))
+  const total = stops.reduce((a, x) => a + (x.spent || 0), 0)
+  const row = await one(`update orders set stops = $2::jsonb, actual_items_total = $3, receipt_url = coalesce($4, receipt_url), updated_at = now()
+    where id = $1 and stops = $5::jsonb returning id`, [o.id, JSON.stringify(stops), total, receiptUrl || null, JSON.stringify(o.stops)])
+  if (!row) throw conflict('This errand just changed, reload and try again')
+  const actor = { id: rider.userId }
+  const note = `Stop ${idx + 1} done: ${stop.name}`
+  if (o.status === 'assigned') await transition(o.id, { from: ['assigned'], to: 'picked_up', actor, lat, lng, note })
+  else await exec('insert into order_events(order_id, status, lat, lng, actor_id, note) values ($1,$2,$3,$4,$5,$6)', [o.id, o.status, lat ?? null, lng ?? null, actor.id, note])
+  if (idx === stops.length - 2) await transition(o.id, { from: ['picked_up'], to: 'on_the_way', actor, lat, lng })
+  await emitUpdate(o.id, { silent: true })
+  await notify(o.customerId, { type: 'order', title: note, body: `Next: ${stops[idx + 1].name}`, data: { orderId: o.id } })
+  return loadOrder(o.id)
 }
 
 // Ping from a rider's own device (HTTP or socket). Requires an approved, online rider who has consented to location sharing.

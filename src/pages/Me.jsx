@@ -5,6 +5,8 @@ import { useAuth } from '../auth/AuthProvider'
 import { useInstall } from '../lib/hooks'
 import { api } from '../api/client'
 import { money } from '../lib/geo'
+import { FingerprintCard } from '../components/Fingerprint'
+import { useTheme } from '../lib/theme'
 
 export default function Me({ askConsent }) {
   const { user, patchUser, refresh, signOut, notifs } = useAuth()
@@ -15,6 +17,7 @@ export default function Me({ askConsent }) {
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [pw, setPw] = useState(null)
+  const [theme, setTheme] = useTheme()
   const dirty = f.name !== user.name || f.email !== (user.email || '')
   const save = async (e) => {
     e.preventDefault(); setErr(''); setBusy(true)
@@ -52,6 +55,11 @@ export default function Me({ askConsent }) {
       <div className="card row between"><b>🌍 {t('language')}</b>
         <div className="seg" role="group"><button className={lang === 'en' ? 'on' : ''} onClick={() => setLang('en')}>English</button><button className={lang === 'sw' ? 'on' : ''} onClick={() => setLang('sw')}>Kiswahili</button></div></div>
 
+      <div className="card row between"><b>🌗 Appearance</b>
+        <div className="seg" role="group">{[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => <button key={k} className={theme === k ? 'on' : ''} onClick={() => setTheme(k)}>{l}</button>)}</div></div>
+
+      <FingerprintCard />
+
       <div className="card">
         <div className="row between"><b>📡 Share my location</b><button className={'switch ' + (user.locationConsent ? 'on' : '')} role="switch" aria-checked={!!user.locationConsent} aria-label="Share my location while the app is open" onClick={() => consent(!user.locationConsent)}><i /></button></div>
         <div className="row between" style={{ marginTop: 10 }}><b>📣 Offers &amp; promotions</b><button className={'switch ' + (user.marketingConsentAt && user.marketingChannels?.length ? 'on' : '')} role="switch" aria-checked={!!user.marketingChannels?.length} aria-label="Receive offers and promotions" onClick={async () => { try { const on = !user.marketingChannels?.length; await api.patch('/me/consent', { marketing: { optIn: on, channels: on ? ['sms', 'push'] : [] } }); await refresh(); toast(on ? 'Offers on' : 'Offers off', 'ok') } catch (e) { toast(e.message, 'err') } }}><i /></button></div>
@@ -62,7 +70,7 @@ export default function Me({ askConsent }) {
         {installed ? <p className="muted small">Installed ✔</p> : canInstall ? <button className="btn full" style={{ marginTop: 8 }} onClick={prompt}>Add to home screen</button>
           : <p className="muted small">On Android Chrome: menu ⋮ → “Add to Home screen”. On iPhone Safari: Share → “Add to Home Screen”.</p>}</div>
 
-      <div className="card stack"><b>❓ {t('help')}</b>
+      <div className="card help-links"><b style={{ width: "100%" }}>❓ {t("help")}</b>
         <Link className="linkbtn" to="/how-it-works">▶ {t('howItWorks')} (slides)</Link><Link className="linkbtn" to="/page/how-to-use">Written guide</Link><Link className="linkbtn" to="/page/faq">FAQ</Link><Link className="linkbtn" to="/me/support">Support tickets</Link>
         <Link className="linkbtn" to="/page/terms-of-service">Terms of Service</Link><Link className="linkbtn" to="/page/privacy-policy">Privacy Policy</Link><Link className="linkbtn" to="/page/refund-and-cancellation">Refunds & cancellation</Link><Link className="linkbtn" to="/page">All pages</Link></div>
 

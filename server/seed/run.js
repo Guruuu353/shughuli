@@ -15,6 +15,7 @@ import { PLACES } from './places.js'
 const PROVIDER_TYPES = {
   laundry: ['laundry'], groceries: ['shop'], shopping: ['shop'], building: ['shop'], hardware: ['shop'], farminputs: ['shop'],
   produce: ['shop'], gaswater: ['shop'], pharmacy: ['shop'], food: ['shop'], gifts: ['shop'], fashion: ['shop'], tech: ['shop'],
+  fastfood: ['shop'], petrol: ['shop'], butchery: ['shop'], printing: ['shop'], salon: ['service'], mechanic: ['service'],
   cleaning: ['service'], fundi: ['service'], carwash: ['service'], moving: ['mover'],
 }
 

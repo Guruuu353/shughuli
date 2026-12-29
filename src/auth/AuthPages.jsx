@@ -1,7 +1,8 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from './AuthProvider'
 import { api } from '../api/client'
+import { passkeySupported } from '../lib/passkey'
 
 function Shell({ title, sub, children }) {
   return (
@@ -20,7 +21,9 @@ const Field = ({ label, error, ...p }) => (
 )
 
 export function Login() {
-  const { login, otpLogin } = useAuth()
+  const { login, otpLogin, passkeyLogin } = useAuth()
+  const [finger, setFinger] = useState(false)
+  useEffect(() => { passkeySupported().then(setFinger) }, [])
   const [sp] = useSearchParams()
   const nav = useNavigate()
   const nextParam = sp.get('next')
@@ -35,7 +38,7 @@ export function Login() {
 
   const run = async (fn) => { setErr(''); setBusy(true); try { await fn() } catch (e) { setErr(e.message) } finally { setBusy(false) } }
   const submit = (e) => { e.preventDefault(); run(async () => {
-    if (mode === 'password') { const u = await login(f.phone, f.password); nav(home(u), { replace: true }) }
+    if (mode === 'password') { const u = await login(f.phone, f.password); try { sessionStorage.setItem('shughuli.offerfp', '1') } catch { /* private mode */ } nav(home(u), { replace: true }) }
     else if (!sent) { const r = await api.post('/auth/otp/request', { phone: f.phone, purpose: 'login' }); setSent(r) }
     else { const u = await otpLogin(f.phone, f.code); nav(home(u), { replace: true }) }
   }) }
@@ -50,6 +53,7 @@ export function Login() {
         {err && <div className="err-box">{err}</div>}
         <button className="btn full" disabled={busy}>{busy ? 'Please wait…' : mode === 'otp' && !sent ? 'Send me a code' : 'Sign in'}</button>
       </form>
+      {finger && <button type="button" className="btn ghost full" style={{ marginTop: 10 }} disabled={busy} onClick={() => run(async () => { const u = await passkeyLogin(); nav(home(u), { replace: true }) })}>👆 Sign in with fingerprint</button>}
       <div className="row between small" style={{ marginTop: 12 }}>
         <button className="linkbtn" onClick={() => { setMode(mode === 'password' ? 'otp' : 'password'); setSent(null) }}>{mode === 'password' ? 'Use SMS code instead' : 'Use password instead'}</button>
         <Link to="/forgot">Forgot password?</Link>
