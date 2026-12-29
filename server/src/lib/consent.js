@@ -3,7 +3,8 @@ import { tx } from '../db.js'
 
 export const marketingSchema = z.object({
   optIn: z.boolean(),
-  channels: z.object({ push: z.boolean(), sms: z.boolean(), whatsapp: z.boolean(), email: z.boolean() }).partial().optional(),
+  // also accept a list of channel names (older app builds send that)
+  channels: z.preprocess((v) => (Array.isArray(v) ? Object.fromEntries(v.map((c) => [c, true])) : v), z.object({ push: z.boolean(), sms: z.boolean(), whatsapp: z.boolean(), email: z.boolean() }).partial()).optional(),
 })
 
 const CH = ['push', 'sms', 'whatsapp', 'email']

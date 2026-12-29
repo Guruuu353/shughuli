@@ -1,4 +1,5 @@
 import { signInWithPasskey } from '../lib/passkey'
+import { disablePush, syncPush } from '../lib/push'
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { api, token, setUnauthorizedHandler } from '../api/client'
 import { resetSocket, getSocket } from '../api/socket'
@@ -17,7 +18,7 @@ export function AuthProvider({ children }) {
   const [config, setConfig] = useState(null)
   const [notifs, setNotifs] = useState({ items: [], unread: 0 })
 
-  const signOut = useCallback(() => { token.set(null); setUser(null); resetSocket(); setNotifs({ items: [], unread: 0 }) }, [])
+  const signOut = useCallback(() => { disablePush().catch(() => {}); token.set(null); setUser(null); resetSocket(); setNotifs({ items: [], unread: 0 }) }, [])
   const adopt = useCallback((res) => { token.set(res.token); resetSocket(); setUser(res.user); return res.user }, [])
 
   useEffect(() => {
@@ -27,7 +28,7 @@ export function AuthProvider({ children }) {
   }, [signOut])
 
   const loadNotifs = useCallback(() => api.get('/me/notifications').then(setNotifs).catch(() => {}), [])
-  useEffect(() => { if (user) { loadNotifs(); getSocket() } }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (user) { loadNotifs(); getSocket(); syncPush() } }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   useSocketEvent('notification', (n) => setNotifs((s) => ({ items: [n, ...s.items].slice(0, 50), unread: s.unread + 1 })))
 
   const value = useMemo(() => ({

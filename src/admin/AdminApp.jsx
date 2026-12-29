@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import './admin.css'
+import ThemeButton from '../components/ThemeButton'
 import Featured from './pages/Featured'
 import { api } from '../api/client'
 import { useSocketEvent } from '../api/hooks'
@@ -134,6 +135,7 @@ function Shell() {
               <GlobalSearch />
               <div className="a-topr">
                 <span className={'a-live' + (online ? ' on' : '')} title="Realtime connection"><i />{online ? 'Live' : 'Offline'}</span>
+                <ThemeButton className="a-iconbtn" />
                 <Bell />
                 <div className="a-me"><span className="av">{initials(user?.name)}</span><span className="nm b sm">{user?.name}</span><button className="a-btn sec sm" onClick={() => { signOut(); nav('/login') }}>Sign out</button></div>
               </div>

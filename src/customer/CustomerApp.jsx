@@ -14,6 +14,7 @@ import ThemeButton from '../components/ThemeButton'
 import { FingerprintOffer } from '../components/Fingerprint'
 import Home from '../pages/Home'
 import Explore from '../pages/Explore'
+import Products from '../pages/Products'
 import Feed from '../pages/Feed'
 import { LiveList, LiveView } from '../pages/Live'
 import Orders from '../pages/Orders'
@@ -160,6 +161,7 @@ export default function CustomerApp() {
         <main id="main">
           <Routes>
             <Route path="/" element={<Home onPickLoc={() => setPickLoc(true)} askConsent={() => setConsent(true)} />} />
+            <Route path="/products" element={<Products />} />
             <Route path="/explore" element={<Explore askConsent={askConsent} />} />
             <Route path="/feed" element={<Feed />} />
             <Route path="/live" element={<LiveList />} />

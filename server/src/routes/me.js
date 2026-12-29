@@ -12,7 +12,7 @@ export const mount = '/me'
 const r = Router()
 r.use(requireAuth)
 
-const passwordSchema = z.string().min(8, 'At least 8 characters').max(72, 'At most 72 characters')
+const passwordSchema = z.string().min(8, 'At least 8 characters').max(72, 'At most 72 characters').refine((v) => /[A-Za-z]/.test(v) && /\d/.test(v), 'Include at least one letter and one number')
 
 r.get('/', wrap(async (req, res) => res.json(publicUser(req.user))))
 

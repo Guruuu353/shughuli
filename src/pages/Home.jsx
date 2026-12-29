@@ -68,11 +68,11 @@ function Points({ items, loading, pos }) {
   )
 }
 
-function ProductRail({ title, items, badge }) {
+function ProductRail({ title, items, badge, more }) {
   if (!items?.length) return null
   return (
     <>
-      <div className="section-h"><h2>{title}</h2></div>
+      <div className="section-h"><h2>{title}</h2><Link to={more}>View more</Link></div>
       <div className="hscroll">
         {items.map((p) => (
           <Link key={p.id} to={p.categoryId ? `/order/${p.categoryId}?provider=${p.providerId}` : `/p/${p.providerId}`} className="card prod">
@@ -82,6 +82,7 @@ function ProductRail({ title, items, badge }) {
             <span className="prod-price">{money(p.price)}{p.unit ? <small> / {p.unit}</small> : null}</span>
           </Link>
         ))}
+        <Link to={more} className="card more-card">View more<span aria-hidden="true">→</span></Link>
       </div>
     </>
   )
@@ -185,8 +186,8 @@ export default function Home({ onPickLoc, askConsent }) {
       </div>
 
       <Banners items={mid} cls="mid-b" />
-      <ProductRail title="🔥 Top products" items={topProducts.data} />
-      <ProductRail title="✨ New arrivals" items={newProducts.data} badge="NEW" />
+      <ProductRail title="🔥 Top products" items={topProducts.data} more="/products?sort=top" />
+      <ProductRail title="✨ New arrivals" items={newProducts.data} badge="NEW" more="/products?sort=new" />
 
       {(live.data?.items || []).length > 0 && (
         <>

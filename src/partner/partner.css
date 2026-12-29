@@ -3,7 +3,7 @@
 .pt-plain-in { max-width: 640px; margin: 0 auto; }
 .pt-main { min-width: 0; padding-bottom: 76px; }
 .pt-side, .pt-sidelink { display: none; }
-.pt-top { position: sticky; top: 0; z-index: 400; display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: rgba(255,255,255,.95); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+.pt-top { position: sticky; top: 0; z-index: 400; display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: color-mix(in srgb, var(--card) 94%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
 .pt-who { display: flex; flex-direction: column; min-width: 0; } .pt-who b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .pt-who small { color: var(--mut); font-size: 11px; }
 .pt-top .icon-btn { position: relative; border: 0; width: 38px; height: 38px; flex: none; }
 .count { position: absolute; top: -4px; right: -4px; background: var(--red); color: #fff; font-style: normal; font-size: 10px; font-weight: 800; min-width: 17px; height: 17px; border-radius: 9px; display: grid; place-items: center; padding: 0 4px; }
@@ -97,3 +97,7 @@
 }
 
 .pt-bizq { border-top: 1px solid var(--line); padding-top: 12px }
+
+:root[data-theme=dark] .pt-pill.amber { background: var(--warm); color: #ffd37a } :root[data-theme=dark] .pt-pill.red { background: var(--bad); color: #ff9a9d }
+.pt-top .themebtn { flex: none; width: 38px; height: 38px; padding: 0; border: 0 }
+@media (max-width: 420px) { .pt-top { gap: 4px; padding-left: 10px; padding-right: 10px } .pt-top .icon-btn, .pt-top .themebtn { width: 34px } .pt-open .pt-pill { display: none } }

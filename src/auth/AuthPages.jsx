@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import NewPassword, { passwordProblem } from '../components/NewPassword'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from './AuthProvider'
 import { api } from '../api/client'
@@ -69,6 +70,7 @@ export function Register() {
   const nav = useNavigate()
   const [f, setF] = useState({ name: '', phone: '', email: '', password: '', referral: sp.get('ref') || '' })
   const [agree, setAgree] = useState(false)
+  const [again, setAgain] = useState('')
   const [mkt, setMkt] = useState(false)
   const [err, setErr] = useState('')
   const [fields, setFields] = useState({})
@@ -76,10 +78,12 @@ export function Register() {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
   const submit = async (e) => {
     e.preventDefault(); setErr(''); setFields({})
+    const bad = passwordProblem(f.password, again)
+    if (bad) return setFields({ password: bad })
     if (!agree) return setErr('Please accept the Terms and Privacy Policy to continue.')
     setBusy(true)
     try {
-      await register({ ...f, email: f.email || undefined, referral: f.referral || undefined, consents: ['terms-of-service', 'privacy-policy'], marketing: { optIn: mkt, channels: mkt ? ['sms', 'push'] : [] } })
+      await register({ ...f, email: f.email || undefined, referral: f.referral || undefined, consents: ['terms-of-service', 'privacy-policy'], marketing: { optIn: mkt, channels: { sms: mkt, push: mkt } } })
       nav(sp.get('next') || '/', { replace: true })
     } catch (e2) { setErr(e2.message); setFields(e2.fields || {}) } finally { setBusy(false) }
   }
@@ -89,7 +93,7 @@ export function Register() {
         <Field label="Full name" autoComplete="name" value={f.name} onChange={set('name')} error={fields.name} required />
         <Field label="Phone number (M-Pesa)" inputMode="tel" autoComplete="tel" placeholder="07XX XXX XXX" value={f.phone} onChange={set('phone')} error={fields.phone} required />
         <Field label="Email (optional)" type="email" autoComplete="email" value={f.email} onChange={set('email')} error={fields.email} />
-        <Field label="Password (8+ characters)" type="password" autoComplete="new-password" minLength={8} value={f.password} onChange={set('password')} error={fields.password} required />
+        <NewPassword value={f.password} again={again} onChange={(v) => setF((x) => ({ ...x, password: v }))} onAgain={setAgain} error={fields.password} />
         <Field label="Referral code (optional)" value={f.referral} onChange={set('referral')} />
         <label className="check"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
           <span>I agree to the <Link to="/page/terms-of-service" target="_blank">Terms</Link> and <Link to="/page/privacy-policy" target="_blank">Privacy Policy</Link>.</span></label>
@@ -106,6 +110,7 @@ export function Register() {
 export function Forgot() {
   const nav = useNavigate()
   const [f, setF] = useState({ phone: '', code: '', password: '' })
+  const [again, setAgain] = useState('')
   const [sent, setSent] = useState(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -114,7 +119,7 @@ export function Forgot() {
     e.preventDefault(); setErr(''); setBusy(true)
     try {
       if (!sent) setSent(await api.post('/auth/otp/request', { phone: f.phone, purpose: 'reset' }))
-      else { await api.post('/auth/password/reset', f); nav('/login', { replace: true }) }
+      else { const bad = passwordProblem(f.password, again); if (bad) throw new Error(bad); await api.post('/auth/password/reset', f); nav('/login', { replace: true }) }
     } catch (e2) { setErr(e2.message) } finally { setBusy(false) }
   }
   return (
@@ -122,7 +127,7 @@ export function Forgot() {
       <form onSubmit={submit} className="stack">
         <Field label="Phone number" inputMode="tel" value={f.phone} onChange={set('phone')} required />
         {sent && <><Field label="6-digit code" inputMode="numeric" maxLength={6} value={f.code} onChange={set('code')} required />
-          <Field label="New password" type="password" minLength={8} value={f.password} onChange={set('password')} required /></>}
+          <NewPassword label="New password" value={f.password} again={again} onChange={(v) => setF((x) => ({ ...x, password: v }))} onAgain={setAgain} /></>}
         {sent?.devCode && <div className="pill-note">Dev mode code: <b>{sent.devCode}</b></div>}
         {err && <div className="err-box">{err}</div>}
         <button className="btn full" disabled={busy}>{sent ? 'Set new password' : 'Send code'}</button>

@@ -31,7 +31,7 @@ const phoneSchema = z.string().trim().transform((v, ctx) => {
   if (!p) ctx.addIssue({ code: 'custom', message: 'Enter a valid Kenyan phone number, e.g. 0712 345 678' })
   return p
 })
-const passwordSchema = z.string().min(8, 'At least 8 characters').max(72, 'At most 72 characters')
+const passwordSchema = z.string().min(8, 'At least 8 characters').max(72, 'At most 72 characters').refine((v) => /[A-Za-z]/.test(v) && /\d/.test(v), 'Include at least one letter and one number')
 const codeSchema = z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code')
 
 const registerSchema = z.object({

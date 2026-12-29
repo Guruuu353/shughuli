@@ -6,15 +6,12 @@
   --c1: #0B6B4B; --c2: #F5A524; --c3: #2563EB; --c4: #C2410C; --c5: #7C3AED; --c6: #0891B2; --c7: #BE185D; --c8: #64748B;
   background: var(--bg); color: var(--ink); min-height: 100dvh; font-size: 14px; line-height: 1.45;
 }
-@media (prefers-color-scheme: dark) {
-  .adm {
+:root[data-theme=dark] .adm {
     --bg: #0D1411; --card: #151E19; --ink: #E6EEE9; --mut: #94A59C; --line: #26332C; --soft: #1A2520;
     --pri: #3DBE8B; --pri2: #5ED0A2; --pril: #173A2C; --red: #FF6B6F; --redl: #3A1B1D; --blue: #7AA2FF; --bluel: #1B2644; --amberl: #3A2E12; --amberi: #F5CF80;
     --side: #09130F; --sidei: #A9BFB3; --shadow: none;
     --c1: #3DBE8B; --c2: #F5B84A; --c3: #7AA2FF; --c4: #F08A5D; --c5: #B79CFF; --c6: #4FD1E8; --c7: #F472B6; --c8: #94A3B8;
   }
-  .adm .leaflet-tile { filter: brightness(.75) contrast(1.1) saturate(.8); }
-}
 .adm *, .adm *::before, .adm *::after { box-sizing: border-box; }
 .adm h1, .adm h2, .adm h3, .adm p { margin: 0; }
 .adm a { color: inherit; text-decoration: none; }

@@ -29,6 +29,38 @@ export const PRESETS = {
   cream: { label: 'Clean white', bg: '#FFFBF2', fg: '#0B3D2C', accent: '#0B6B4B', panel: '#FFFFFF', panelFg: '#0B3D2C', qr: '#0B3D2C' },
   dark: { label: 'Night green', bg: '#06241A', fg: '#FFFFFF', accent: '#F5A524', panel: '#FFFFFF', panelFg: '#06241A', qr: '#06241A' },
 }
+Object.assign(PRESETS, {
+  berry: { label: 'Berry', bg: '#5B1647', fg: '#FFFFFF', accent: '#FF9EC4', panel: '#FFFFFF', panelFg: '#4A1039', qr: '#4A1039' },
+  ocean: { label: 'Ocean blue', bg: '#0B3A75', fg: '#FFFFFF', accent: '#5FE0D0', panel: '#FFFFFF', panelFg: '#08294F', qr: '#08294F' },
+  red: { label: 'Hot red', bg: '#B3211B', fg: '#FFFFFF', accent: '#FFD34D', panel: '#FFFFFF', panelFg: '#6E0F0B', qr: '#4A0A07' },
+  charcoal: { label: 'Charcoal and gold', bg: '#1B1B1D', fg: '#F7F1E3', accent: '#D9B45B', panel: '#FFFFFF', panelFg: '#1B1B1D', qr: '#1B1B1D' },
+})
+// A style changes the shapes and type; the colours above stay a separate choice.
+export const STYLES = {
+  classic: { label: 'Classic' },
+  bold: { label: 'Bold', font: "'Arial Black', Impact, Helvetica, sans-serif", upper: true },
+  elegant: { label: 'Elegant', font: "Georgia, 'Times New Roman', serif" },
+  fresh: { label: 'Fresh' },
+  market: { label: 'Market day' },
+  photo: { label: 'Big photo' },
+}
+function decorate(style, p, W, H, c) {
+  const s = Math.min(W, H)
+  if (style === 'bold') return `<path d="M${W * 0.62} 0H${W}V${H * 0.42}Z" fill="${p.accent}" fill-opacity=".9"/><path d="M0 ${H * 0.86}L${W} ${H * 0.72}V${H * 0.78}L0 ${H * 0.92}Z" fill="${p.accent}" fill-opacity=".35"/>`
+  if (style === 'elegant') return `<rect x="${s * 0.02}" y="${s * 0.02}" width="${W - s * 0.04}" height="${H - s * 0.04}" fill="none" stroke="${p.accent}" stroke-width="${s * 0.005}"/><rect x="${s * 0.032}" y="${s * 0.032}" width="${W - s * 0.064}" height="${H - s * 0.064}" fill="none" stroke="${p.accent}" stroke-width="${s * 0.0018}"/>`
+  if (style === 'fresh') return `<defs><linearGradient id="fr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset="1" stop-color="#000" stop-opacity=".28"/></linearGradient></defs><rect width="${W}" height="${H}" fill="url(#fr)"/><circle cx="${W}" cy="0" r="${s * 0.42}" fill="${p.accent}" fill-opacity=".28"/><circle cx="0" cy="${H}" r="${s * 0.34}" fill="${p.accent}" fill-opacity=".22"/><circle cx="${W * 0.86}" cy="${H * 0.58}" r="${s * 0.09}" fill="${p.fg}" fill-opacity=".08"/>`
+  if (style === 'market') {
+    const n = Math.max(8, Math.round(W / (s * 0.085))), w = W / n, h = s * 0.035
+    return Array.from({ length: n }, (_, i) => `<path d="M${i * w} 0h${w}v${h}a${w / 2} ${w / 3} 0 0 1 ${-w} 0z" fill="${i % 2 ? '#fff' : p.accent}"/>`).join('') + `<rect y="${H - h / 2}" width="${W}" height="${h / 2}" fill="${p.accent}"/>`
+  }
+  if (style === 'photo') {
+    const img = (c.items || []).find((i) => i.img)?.img
+    if (!img) return ''
+    return `<image href="${img}" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/><rect width="${W}" height="${H}" fill="${p.bg}" fill-opacity=".74"/>`
+  }
+  return ''
+}
+
 export const T = {
   en: { tagline: "Nakuru's errands, sorted", steps: ['Choose errand', 'Pay', 'Track'], scan: 'Scan to order', call: 'Call / WhatsApp', services: ['Laundry', 'Groceries', 'Gas & water', 'Hardware', 'Pharmacy', 'Parcels', 'Movers', 'Cleaning & fundis'], shopHead: 'Order from us on Shughuli', shopSub: 'Delivered to your door in Nakuru', topItems: 'Popular with customers', howTo: 'How it works', orderVia: 'Order via Shughuli', appHead: "Nakuru's errands, sorted", appSub: 'Laundry, shopping, gas, fundis and more, delivered by riders you can track.' },
   sw: { tagline: 'Shughuli za Nakuru, zimeisha', steps: ['Chagua shughuli', 'Lipa', 'Fuatilia'], scan: 'Skani kuagiza', call: 'Piga / WhatsApp', services: ['Ufuaji nguo', 'Mboga na vyakula', 'Gesi na maji', 'Vifaa vya ujenzi', 'Dawa', 'Vifurushi', 'Usafirishaji', 'Usafi na mafundi'], shopHead: 'Agiza kwetu kupitia Shughuli', shopSub: 'Tunaleta mpaka mlangoni kwako Nakuru', topItems: 'Zinazopendwa zaidi', howTo: 'Jinsi inavyofanya kazi', orderVia: 'Agiza kupitia Shughuli', appHead: 'Shughuli za Nakuru, zimeisha', appSub: 'Ufuaji, ununuzi, gesi, mafundi na zaidi, kwa wasafirishaji unaoweza kufuatilia.' },
@@ -131,8 +163,9 @@ function footer(c, p, x, y, w, qs, u, t) {
 export function renderSvg(fmtId, c) {
   const f = FORMATS[fmtId], p = PRESETS[c.preset] || PRESETS.green, t = T[c.lang] || T.en
   const W = f.w, H = f.h
-  const head = (x, w, y, size, u2) => { const ls = wrap(c.headline, Math.floor(w / (size * 0.52))); return { svg: lines(ls, x, y, size, size * 1.1, `font-weight="900" fill="${p.fg}"`), h: ls.length * size * 1.1 } }
-  const open = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Helvetica, Arial, sans-serif"><rect width="${W}" height="${H}" fill="${p.bg}"/>`
+  const look = STYLES[c.style] || STYLES.classic, title = look.upper ? String(c.headline || '').toUpperCase() : c.headline
+  const head = (x, w, y, size, u2) => { const ls = wrap(title, Math.floor(w / (size * (look.upper ? 0.7 : 0.54)))); return { svg: lines(ls, x, y, size, size * 1.1, `font-weight="900" fill="${p.fg}"`), h: ls.length * size * 1.1 } }
+  const open = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="${look.font || 'Helvetica, Arial, sans-serif'}"><rect width="${W}" height="${H}" fill="${p.bg}"/>${decorate(c.style, p, W, H, c)}`
   let o = open
   if (f.kind === 'portrait' || f.kind === 'tent') {
     const render = (ox, oy, w, h, flip) => {

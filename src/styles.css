@@ -281,7 +281,7 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--g); }
 .field{display:grid;gap:5px;font-size:13px}.field span{font-weight:600}
 .field input{padding:12px 14px;border:1px solid var(--line,#d9ded9);border-radius:12px;font-size:16px;background:var(--card)}
 .field input:focus{outline:2px solid var(--primary,#0B6B4B);border-color:transparent}
-.err{color:#b42318}.err-box{background:var(--bad);color:#b42318;border-radius:10px;padding:10px 12px;font-size:14px}
+.err{color:#b42318}.toast.err,.toast.ok{color:#fff}.err-box{background:var(--bad);color:#b42318;border-radius:10px;padding:10px 12px;font-size:14px}
 .check{display:flex;gap:8px;align-items:flex-start;font-size:13px}.check input{margin-top:3px}
 .linkbtn{background:none;border:0;color:var(--primary,#0B6B4B);padding:0;font:inherit;cursor:pointer}
 .prose-wrap{max-width:760px;margin:0 auto}
@@ -606,3 +606,26 @@ main > .page { animation: rise .28s ease-out; }
   .topbar .icon-btn { width: 36px; min-width: 36px; padding-left: 0; padding-right: 0 }
 }
 .card .help-links, .help-links { display: flex; flex-wrap: wrap; gap: 6px 14px }
+
+.toast.err, .toast.ok { color: #fff; font-weight: 600 }
+.pw-meter { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px }
+.pw-meter i { height: 5px; border-radius: 4px; background: var(--line) }
+.pw-meter.s1 i:nth-child(-n+1), .pw-meter.s2 i:nth-child(-n+2) { background: var(--red) }
+.pw-meter.s3 i:nth-child(-n+3) { background: var(--a) }
+.pw-meter.s4 i:nth-child(-n+4), .pw-meter.s5 i { background: var(--g) }
+.pw-rules { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; color: var(--mut) }
+.pw-rules b { color: var(--ink) } .pw-rules .ok { color: var(--g) }
+
+/* dark mode: map controls, pins and anything that was painted light */
+:root[data-theme=dark] .map-btn, :root[data-theme=dark] .layer-toggles .chip:not(.on), :root[data-theme=dark] .map-legend, :root[data-theme=dark] .pin-l,
+:root[data-theme=dark] .pin-b:not(.cluster), :root[data-theme=dark] .pin b { background: var(--card); color: var(--ink) }
+:root[data-theme=dark] .leaflet-container { background: #111a16 }
+:root[data-theme=dark] .leaflet-bar a, :root[data-theme=dark] .leaflet-popup-content-wrapper, :root[data-theme=dark] .leaflet-popup-tip, :root[data-theme=dark] .leaflet-tooltip { background: var(--card); color: var(--ink); border-color: var(--line) }
+:root[data-theme=dark] .leaflet-control-attribution { background: rgba(14,21,18,.8); color: var(--mut) }
+:root[data-theme=dark] .leaflet-control-attribution a, :root[data-theme=dark] .leaflet-popup-content a:not(.btn) { color: var(--g) }
+:root[data-theme=dark] input::placeholder, :root[data-theme=dark] textarea::placeholder { color: var(--mut) }
+
+.prod-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px }
+.prod-grid .prod { width: auto; min-width: 0 }
+.more-card { flex: 0 0 110px; display: grid; place-content: center; justify-items: center; gap: 6px; font-weight: 800; color: var(--g) }
+.more-card span { font-size: 22px }

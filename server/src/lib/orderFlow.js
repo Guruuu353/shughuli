@@ -1,4 +1,5 @@
 import { tx, q, one, exec } from '../db.js'
+import { sendPush } from './push.js'
 import { getSettings } from '../settings.js'
 import { rt } from './realtime.js'
 import { notify } from './notify.js'
@@ -438,6 +439,8 @@ export async function dispatch(o) {
         and ${sqlDistKm('p.last_lat', 'p.last_lng', '$1::float8', '$2::float8')} <= $4
       order by dist asc limit 25`, [pl, pg, o.mode, radius])
   for (const r of riders) rt.user(r.userId, 'job:new', jobShape(o, r.dist, s, r.tier))
+  // a rider whose app is closed hears about it too
+  for (const r of riders) sendPush(r.userId, { id: o.id, title: 'New job near you', body: `${o.pickup?.name || 'Pickup'} · ${Number(r.dist).toFixed(1)} km away`, type: 'job', data: { orderId: o.id, url: '/partner/jobs' } }).catch(() => {})
   await exec(`update orders set alerts = alerts || jsonb_build_object('dispatched', $2::float8) where id = $1`, [o.id, radius])
   return riders.length
 }

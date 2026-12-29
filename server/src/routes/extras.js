@@ -16,18 +16,19 @@ r.get('/products', wrap(async (req, res) => {
   const f = parse(z.object({
     sort: z.enum(['top', 'new', 'featured']).default('top'), cat: z.string().max(60).optional(),
     limit: z.coerce.number().int().min(1).max(40).default(12),
+    offset: z.coerce.number().int().min(0).max(2000).default(0),
   }), req.query)
   const params = []
   const where = [`p.status = 'approved'`, `p.accepting_orders`, `i.available`, `i.price is not null`]
   if (f.cat) { params.push(f.cat); where.push(`(i.category_id = $${params.length} or $${params.length} = any(p.categories))`) }
   if (f.sort === 'featured') where.push('i.featured')
   const order = f.sort === 'new' ? 'i.created_at desc' : f.sort === 'featured' ? 'i.featured desc, i.sales_count desc' : 'i.featured desc, i.sales_count desc, p.rating_avg desc'
-  params.push(f.limit)
+  params.push(f.limit, f.offset)
   res.json(await q(
     `select i.id, i.name, i.unit, i.price, i.description, i.image_url, i.featured, i.sales_count, i.created_at, i.category_id,
             p.id as provider_id, p.business_name as provider_name, p.logo_url as provider_logo, p.rating_avg as provider_rating
        from provider_items i join providers p on p.id = i.provider_id
-      where ${where.join(' and ')} order by ${order} limit $${params.length}`, params))
+      where ${where.join(' and ')} order by ${order}, i.id limit $${params.length - 1} offset $${params.length}`, params))
 }))
 
 // ---- provider self-service (the signed-in user's own business) ----

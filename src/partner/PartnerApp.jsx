@@ -13,6 +13,7 @@ import { EarningsPage, MorePage, NotifPanel, ProfilePage, ReviewsPage, StatsPage
 import { TYPES, isRiderType } from './forms'
 import MarketingPage from './Marketing'
 import './partner.css'
+import ThemeButton from '../components/ThemeButton'
 
 const PROVIDER_NAV = [['orders', '🔔', 'Orders'], ['items', '🏷️', 'Items'], ['posts', '📣', 'Posts'], ['earnings', '💰', 'Earnings'], ['marketing', '📢', 'Marketing'], ['live', '🎥', 'Go live'], ['reviews', '⭐', 'Reviews'], ['stats', '📊', 'Stats'], ['support', '💬', 'Support'], ['profile', '👤', 'Profile']]
 const PROVIDER_BOTTOM = ['orders', 'items', 'posts', 'earnings']
@@ -99,6 +100,7 @@ function Shell({ rider }) {
           <div className="grow pt-who"><b>{p.businessName}</b><small>{T.label} · {p.tier}{p.verified ? ' · ✔ verified' : ''}</small></div>
           {!rider ? <label className="row gap8 pt-open"><span className={'pt-pill ' + (open ? 'green' : 'grey')}>{open ? 'Open' : 'Closed'}</span><Switch on={open} onChange={toggleOpen} label="Open for orders" /></label>
             : <span className={'pt-pill ' + (R?.online ? 'green' : 'grey')}>{R?.online ? '● Online' : 'Offline'}</span>}
+          <ThemeButton />
           <button className="icon-btn" onClick={() => setSnd(!sound)} aria-pressed={sound} aria-label={sound ? 'Mute alerts' : 'Enable alert sound'} title="Alert sound">{sound ? '🔊' : '🔇'}</button>
           <button className="icon-btn pt-bell" onClick={() => setBell(true)} aria-label="Notifications">🔔{notifs.unread > 0 && <em className="count">{notifs.unread}</em>}</button>
         </header>

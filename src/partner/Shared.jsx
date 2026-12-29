@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react'
+import PushCard from '../components/PushCard'
+import { useTheme } from '../lib/theme'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import { useApi } from '../api/hooks'
@@ -258,6 +260,10 @@ export function NotifPanel({ onClose }) {
   )
 }
 
+function AppearanceCard() {
+  const [theme, setTheme] = useTheme()
+  return <div className="card row between"><b>🌗 Appearance</b><div className="seg" role="group" aria-label="Appearance">{[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => <button key={k} type="button" className={theme === k ? 'on' : ''} aria-pressed={theme === k} onClick={() => setTheme(k)}>{l}</button>)}</div></div>
+}
 export function MorePage({ links }) {
   const { provider } = usePartner()
   const { signOut } = useAuth()
@@ -265,6 +271,8 @@ export function MorePage({ links }) {
     <div className="page pt-page">
       <h1 className="h1">More</h1>
       <div className="card pt-list">{links.map(([to, icon, label]) => <Link key={to} to={to} className="pt-li"><span style={{ fontSize: 22 }}>{icon}</span><b className="grow">{label}</b><span className="muted">›</span></Link>)}</div>
+      <AppearanceCard />
+      <PushCard />
       <div className="card pt-list"><Link to="/page/how-to-provider" className="pt-li"><span>📘</span><b className="grow">Partner guide</b><span className="muted">›</span></Link><Link to={'/page/' + TYPES[provider.type].agreement} className="pt-li"><span>📄</span><b className="grow">Partner agreement</b><span className="muted">›</span></Link><Link to="/" className="pt-li"><span>🛍️</span><b className="grow">Switch to customer app</b><span className="muted">›</span></Link></div>
       <button className="btn ghost full" onClick={signOut}>Sign out</button>
     </div>

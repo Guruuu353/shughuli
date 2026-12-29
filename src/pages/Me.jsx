@@ -1,4 +1,6 @@
 import React, { useState } from 'react'
+import PushCard from '../components/PushCard'
+import NewPassword, { passwordProblem } from '../components/NewPassword'
 import { Link, useNavigate } from 'react-router-dom'
 import { useStore } from '../lib/store'
 import { useAuth } from '../auth/AuthProvider'
@@ -29,6 +31,7 @@ export default function Me({ askConsent }) {
   }
   const changePw = async (e) => {
     e.preventDefault()
+    const bad = passwordProblem(pw.next, pw.again || ''); if (bad) return setPw({ ...pw, err: bad })
     try { await api.post('/me/password', { current: pw.current, next: pw.next }); toast('Password changed', 'ok'); setPw(null) } catch (e2) { setPw({ ...pw, err: e2.message }) }
   }
   const delAccount = () => {
@@ -58,11 +61,13 @@ export default function Me({ askConsent }) {
       <div className="card row between"><b>🌗 Appearance</b>
         <div className="seg" role="group">{[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => <button key={k} className={theme === k ? 'on' : ''} onClick={() => setTheme(k)}>{l}</button>)}</div></div>
 
+      <PushCard />
+
       <FingerprintCard />
 
       <div className="card">
         <div className="row between"><b>📡 Share my location</b><button className={'switch ' + (user.locationConsent ? 'on' : '')} role="switch" aria-checked={!!user.locationConsent} aria-label="Share my location while the app is open" onClick={() => consent(!user.locationConsent)}><i /></button></div>
-        <div className="row between" style={{ marginTop: 10 }}><b>📣 Offers &amp; promotions</b><button className={'switch ' + (user.marketingConsentAt && user.marketingChannels?.length ? 'on' : '')} role="switch" aria-checked={!!user.marketingChannels?.length} aria-label="Receive offers and promotions" onClick={async () => { try { const on = !user.marketingChannels?.length; await api.patch('/me/consent', { marketing: { optIn: on, channels: on ? ['sms', 'push'] : [] } }); await refresh(); toast(on ? 'Offers on' : 'Offers off', 'ok') } catch (e) { toast(e.message, 'err') } }}><i /></button></div>
+        <div className="row between" style={{ marginTop: 10 }}><b>📣 Offers &amp; promotions</b><button className={'switch ' + (user.marketingOptIn ? 'on' : '')} role="switch" aria-checked={!!user.marketingOptIn} aria-label="Receive offers and promotions" onClick={async () => { try { const on = !user.marketingOptIn; await api.patch('/me/consent', { marketing: { optIn: on, channels: { sms: on, push: on } } }); await refresh(); toast(on ? 'Offers on' : 'Offers off', 'ok') } catch (e) { toast(e.message, 'err') } }}><i /></button></div>
         <p className="muted small">While on, your position is sent while the app is open to show nearby shops and help riders find you. Turning it off erases your last saved position.</p>
       </div>
 
@@ -77,7 +82,7 @@ export default function Me({ askConsent }) {
       <div className="card">{pw ? (
         <form className="stack" onSubmit={changePw}><b>Change password</b>
           <input type="password" placeholder="Current password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} required />
-          <input type="password" placeholder="New password (8+)" autoComplete="new-password" minLength={8} value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} required />
+          <NewPassword label="New password" value={pw.next} again={pw.again || ''} onChange={(v) => setPw((x) => ({ ...x, next: v }))} onAgain={(v) => setPw((x) => ({ ...x, again: v }))} />
           {pw.err && <p className="err small" role="alert">{pw.err}</p>}<div className="row gap8"><button className="btn grow">Change</button><button type="button" className="btn ghost" onClick={() => setPw(null)}>Cancel</button></div></form>
       ) : <button className="linkbtn" onClick={() => setPw({ current: '', next: '' })}>🔑 Change password</button>}</div>
 

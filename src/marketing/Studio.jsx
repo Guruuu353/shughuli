@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api/client'
-import { FORMATS, PRESETS, defaults, ideasFor, qrDataUrl, renderSvg, svgToPngBlob, toDataUrl } from './assets'
+import { FORMATS, PRESETS, STYLES, defaults, ideasFor, qrDataUrl, renderSvg, svgToPngBlob, toDataUrl } from './assets'
 import { uploadImage } from './media'
 import './studio.css'
 
@@ -40,7 +40,7 @@ export default function Studio({ mode, onPromote }) {
         }
         if (off) return
         setKit(next); setLogo(null); setPicked(next.items.slice(0, 4).map((i) => i.id)); touched.current = {}
-        setF((x) => ({ ...defaults(biz ? 'shop' : mode, x?.lang || 'en', next), preset: x?.preset || 'green' }))
+        setF((x) => ({ ...defaults(biz ? 'shop' : mode, x?.lang || 'en', next), preset: x?.preset || 'green', style: x?.style || 'classic' }))
       } catch (e) { if (!off) setErr(e.message || 'Could not load') }
     })()
     return () => { off = true }
@@ -58,6 +58,8 @@ export default function Studio({ mode, onPromote }) {
   }, [picked, kit]) // eslint-disable-line
   const items = useMemo(() => [...extra, ...(kit?.items || []).filter((i) => picked.includes(i.id)).map((i) => ({ ...i, img: imgs[i.id] }))].slice(0, 9), [kit, picked, extra, imgs])
   const svg = useMemo(() => (f && kit ? renderSvg(fmt, { ...f, name: kit.name, mode: shopMode ? 'shop' : 'admin', items, logo, qr, offer: offer.trim(), until: until ? new Date(until).toLocaleDateString('en-KE', { day: 'numeric', month: 'short' }) : '' }) : ''), [f, kit, fmt, logo, qr, shopMode, items, offer, until])
+  // a small live preview of each style with the person's own content
+  const thumbs = useMemo(() => (f && kit ? Object.keys(STYLES).map((k) => [k, 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(renderSvg(fmt, { ...f, style: k, name: kit.name, mode: shopMode ? 'shop' : 'admin', items, logo, qr, offer: offer.trim() }))]) : []), [f, kit, fmt, logo, qr, shopMode, items, offer])
   const toggle = (id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length + extra.length >= 9 ? p : [...p, id]))
   const addPhotos = (e) => {
     const files = [...(e.target.files || [])]; e.target.value = ''
@@ -143,6 +145,9 @@ export default function Studio({ mode, onPromote }) {
           {extra.map((i) => <div className="mk-extra" key={i.id}><img src={i.img} alt="" /><input value={i.name} maxLength={30} aria-label="Photo caption" onChange={(e) => editExtra(i.id, { name: e.target.value })} /><input inputMode="numeric" placeholder="Price" aria-label="Photo price" value={i.price} onChange={(e) => editExtra(i.id, { price: e.target.value.replace(/\D/g, '').slice(0, 7) })} /><button type="button" aria-label="Remove photo" onClick={() => setExtra((x) => x.filter((y) => y.id !== i.id))}>✕</button></div>)}</div>
         <label>Phone / WhatsApp<input type="tel" inputMode="tel" value={f.phone} placeholder="0712345678" onChange={(e) => set('phone')(digits(e.target.value))} /></label>
         <label>Link in the QR code<input type="url" inputMode="url" value={f.url} onChange={(e) => set('url')(e.target.value.trim())} /></label>
+        <div className="mk-block"><b>Style</b><div className="mk-styles">{thumbs.map(([k, src]) => (
+          <button type="button" key={k} className={(f.style || 'classic') === k ? 'on' : ''} aria-pressed={(f.style || 'classic') === k} onClick={() => setF((x) => ({ ...x, style: k }))}><img src={src} alt="" /><span>{STYLES[k].label}</span></button>))}</div>
+          {f.style === 'photo' && !items.some((i) => i.img) && <p className="mk-hint">Add a photo, or pick a product that has one, to fill the background.</p>}</div>
         <fieldset className="mk-colors"><legend>Colours</legend>{Object.entries(PRESETS).map(([k, p]) => (
           <button key={k} className={f.preset === k ? 'on' : ''} aria-label={p.label} title={p.label} aria-pressed={f.preset === k} onClick={() => setF((x) => ({ ...x, preset: k }))} style={{ background: `linear-gradient(135deg, ${p.bg} 55%, ${p.accent} 55%)` }} />))}</fieldset>
         <div className="mk-actions">
