@@ -5,6 +5,27 @@ import { useStore } from '../lib/store'
 import { haversine } from '../lib/geo'
 import { Empty, ErrorBox, Skeleton } from '../components/ui'
 import MapView from '../components/MapView'
+import SmartImg from '../components/SmartImg'
+
+// Until official Points are added, list the verified shops close by so there is always somewhere to start.
+function NearShops({ here }) {
+  const { data, loading } = useApi('/providers', { sort: 'near', limit: 20, lat: here.lat, lng: here.lng }, { deps: [here.lat, here.lng] })
+  const shops = (data || []).filter((p) => ['shop', 'laundry'].includes(p.type))
+  if (loading && !data) return <Skeleton h={90} n={3} />
+  return (
+    <>
+      <p className="card note small">No official Points have been added near you yet. These shops are close by; you can order from them or ask a rider to meet you there.</p>
+      {!shops.length && <Empty emoji="🏪" text="No shops near you yet." />}
+      <div className="stack">{shops.map((p) => (
+        <Link key={p.id} to={`/p/${p.id}`} className="card row gap10">
+          <SmartImg src={p.logoUrl} emoji="🏪" className="item-img" />
+          <span className="grow"><b>{p.businessName} {p.verified && '✔'}</b><span className="small muted" style={{ display: 'block' }}>{[p.address, p.distanceKm != null && `${Number(p.distanceKm).toFixed(1)} km`].filter(Boolean).join(' · ')}</span></span>
+          <span aria-hidden="true">›</span>
+        </Link>
+      ))}</div>
+    </>
+  )
+}
 
 export default function Stations() {
   const { here, catalog } = useStore()
@@ -21,7 +42,7 @@ export default function Stations() {
       <ErrorBox error={error} onRetry={reload} />
       {loading && !data && <Skeleton h={280} />}
       {list.length > 0 && <MapView height={280} center={here} fitKey={'st' + list.length} markers={list.map(({ s }) => ({ id: s.id, lat: s.lat, lng: s.lng, emoji: '🏪', label: s.name }))} onPick={(m) => setSel(m.id)} />}
-      {data && list.length === 0 && <Empty emoji="🏪" text="No Shughuli Points yet." />}
+      {data && list.length === 0 && <NearShops here={here} />}
       <div className="stack" style={{ marginTop: 12 }}>
         {list.map(({ s, km }) => (
           <div key={s.id} className={'card ' + (sel === s.id ? 'selected' : '')} onClick={() => setSel(s.id)}>

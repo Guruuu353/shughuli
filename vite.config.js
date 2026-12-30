@@ -15,7 +15,7 @@ export default defineConfig({
         name: 'Shughuli – Errands in Nakuru',
         short_name: 'Shughuli',
         description: 'Laundry, shopping, building, farming and every errand in Nakuru — tracked live.',
-        theme_color: '#0B6B4B',
+        theme_color: '#0E1512', // Android paints its bottom bar with this; the top bar follows the light/dark meta tag
         background_color: '#F6F7F5',
         display: 'standalone',
         display_override: ['standalone', 'minimal-ui'],

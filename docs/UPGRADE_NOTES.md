@@ -16,3 +16,10 @@
 - Rider location updates only while the rider app is open.
 - The new delivery prices (short-hop discount, extra-stop fee, rush-hour surcharge) are starting values. Check them in Admin > Settings > Pricing.
 - Rotating from the map button works on Android browsers; on iPhone turn the phone.
+
+## Update: 30 December 2026
+- Deploy both halves: the API (it runs `090_social_points.sql` by itself on start) and the web app.
+- Uploaded pictures and documents are now also kept in the database, so a redeploy no longer loses them. Videos are not: keep a volume at `UPLOAD_DIR` for those.
+- Pictures that were already lost have to be uploaded again (Partner > Items > Edit > Photo).
+- Shughuli Points are added in Admin > Shughuli Points.
+- Android's bottom bar colour comes from the installed app's manifest: remove the app from the home screen and add it again to see the change.

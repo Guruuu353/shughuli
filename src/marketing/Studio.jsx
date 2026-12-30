@@ -105,10 +105,10 @@ export default function Studio({ mode, onPromote }) {
     await api.post('/posts', { type: 'update', text: [f.headline, offer.trim(), f.subline].filter(Boolean).join('. ').slice(0, 500), mediaUrl })
     flash('Posted. It is now on the feed.')
   })
-  const promote = () => publish(async () => onPromote({ imageUrl: await uploadDesign('banner'), title: f.headline.slice(0, 80) }))
+  const promote = () => publish(async () => onPromote({ imageUrl: (await uploadDesign('banner')) + '#design', title: f.headline.slice(0, 80) }))
   const publishBanner = () => publish(async () => {
     if (f.headline.trim().length < 2) throw new Error('Write a headline first')
-    const imageUrl = await uploadDesign('banner')
+    const imageUrl = (await uploadDesign('banner')) + '#design'
     await api.post('/admin/promos', { title: f.headline.trim(), subtitle: f.subline || null, imageUrl, ctaLabel: 'Order now', linkUrl: kit.path || '/', placement: place, days: Math.min(90, Math.max(1, Number(days) || 1)), providerId: kit.providerId || null })
     flash('Published. The banner is live in the app.')
   })

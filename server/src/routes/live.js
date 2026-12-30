@@ -6,6 +6,7 @@ import { requireAuth } from '../middleware/auth.js'
 import { getSettings } from '../settings.js'
 import { notify } from '../lib/notify.js'
 import { rt, getIo } from '../lib/realtime.js'
+import { addLiveMessage } from '../lib/liveChat.js'
 
 export const mount = '/live'
 const r = Router()
@@ -33,7 +34,7 @@ r.get('/:id', wrap(async (req, res) => {
   const id = parse(z.string().uuid(), req.params.id)
   const s = await one(`${SESSION} where s.id = $1`, [id])
   if (!s) throw notFound('Live session not found')
-  const messages = await q('select id, user_id, name, text, at from live_messages where live_id = $1 order by id desc limit 50', [id])
+  const messages = await q('select id, user_id, name, text, media_url, at from live_messages where live_id = $1 order by id desc limit 50', [id])
   res.json({ ...s, messages: messages.reverse() })
 }))
 
@@ -73,13 +74,25 @@ r.post('/:id/end', requireAuth, wrap(async (req, res) => {
 
 r.post('/:id/message', requireAuth, wrap(async (req, res) => {
   const id = parse(z.string().uuid(), req.params.id)
-  const b = parse(z.object({ text: z.string().trim().min(1).max(300) }), req.body)
+  const b = parse(z.object({ text: z.string().trim().max(300).default(''), mediaUrl: z.string().max(500).nullable().optional() }), req.body)
   const s = await one(`select status from live_sessions where id = $1`, [id])
   if (!s) throw notFound('Live session not found')
   if (s.status !== 'live') throw badRequest('This live session has ended')
-  const m = await one('insert into live_messages(live_id, user_id, name, text) values ($1,$2,$3,$4) returning id, user_id, name, text, at', [id, req.user.id, req.user.name, b.text])
-  rt.live(id, 'live:message', m)
+  const m = await addLiveMessage(id, req.user, b)
+  if (!m) throw badRequest('Write something or attach a picture')
   res.status(201).json(m)
+}))
+
+// the host (or an admin) can take a chat message down
+r.delete('/:id/messages/:mid', requireAuth, wrap(async (req, res) => {
+  const id = parse(z.string().uuid(), req.params.id)
+  const mid = parse(z.coerce.number().int().positive(), req.params.mid)
+  const s = await one(`select pr.user_id from live_sessions s join providers pr on pr.id = s.provider_id where s.id = $1`, [id])
+  if (!s) throw notFound('Live session not found')
+  if (s.userId !== req.user.id && !req.user.roles.includes('admin')) throw forbidden()
+  await exec('delete from live_messages where id = $1 and live_id = $2', [mid, id])
+  rt.live(id, 'live:message-removed', { id, messageId: mid })
+  res.json({ ok: true })
 }))
 
 export default r

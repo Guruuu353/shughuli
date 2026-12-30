@@ -99,12 +99,17 @@ export async function shareLink({ title, text, url }, toast) {
 export const whatsappShare = (text, url) => `https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`
 
 export function BannerCard({ b, onClick }) {
+  // Banners made in the studio already carry their words: show the whole design, without text on top.
+  const design = /#design$/.test(b.imageUrl || '')
   return (
     <Link to={b.linkUrl?.startsWith('/') ? b.linkUrl : '#'} onClick={(e) => { if (b.linkUrl && !b.linkUrl.startsWith('/')) { e.preventDefault(); window.open(b.linkUrl, '_blank', 'noopener') } onClick?.(b) }}
-      className="banner" style={{ background: b.imageUrl ? `linear-gradient(0deg,rgba(0,0,0,.45),rgba(0,0,0,.1)),url(${b.imageUrl}) center/cover` : b.bg || 'var(--g)' }}>
-      <b>{b.title}</b>
-      {b.subtitle && <span>{b.subtitle}</span>}
-      {b.ctaLabel && <em className="btn sm">{b.ctaLabel} →</em>}
+      className={'banner' + (design ? ' design' : '')} aria-label={design ? b.title : undefined}
+      style={design ? undefined : { background: b.imageUrl ? `linear-gradient(0deg,rgba(0,0,0,.45),rgba(0,0,0,.1)),url(${b.imageUrl}) center/cover` : b.bg || 'var(--g)' }}>
+      {design ? <img src={b.imageUrl} alt="" /> : <>
+        <b>{b.title}</b>
+        {b.subtitle && <span>{b.subtitle}</span>}
+        {b.ctaLabel && <em className="btn sm">{b.ctaLabel} →</em>}
+      </>}
     </Link>
   )
 }

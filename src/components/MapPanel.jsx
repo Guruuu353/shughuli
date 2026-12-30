@@ -25,17 +25,10 @@ export default function MapPanel({ layers, routes = [], extraMarkers = [], heigh
       ))}
     </div>
   )
-  const legend = (
-    <>
-      {layers.filter((l) => !off[l.key]).map((l) => <span key={l.key}><i>{l.emoji}</i>{l.label}</span>)}
-      {legendRoutes || (allRoutes.length > 0 && !layers.some((l) => l.routes?.length) && <span><i className="legend-line" />Route</span>)}
-      <span className="muted">Zoom in for names</span>
-    </>
-  )
   const pick = (m) => { onPick?.(m); if (m.info) setSel(m.info) }
   return (
     <>
-      <MapView height={height} center={center} zoom={zoom} fitKey={fitKey} markers={markers} routes={allRoutes} cluster onPick={pick} overlay={toggles} legend={legend} />
+      <MapView height={height} center={center} zoom={zoom} fitKey={fitKey} markers={markers} routes={allRoutes} cluster onPick={pick} overlay={toggles} legend={legendRoutes} />
       {sel && (
         <Sheet title={sel.title} onClose={() => setSel(null)}>
           {sel.sub && <p className="muted">{sel.sub}</p>}

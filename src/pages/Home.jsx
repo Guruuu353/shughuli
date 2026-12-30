@@ -7,8 +7,22 @@ import { api } from '../api/client'
 import { useMyOrders } from '../lib/useOrders'
 import { STATUS, isOpen } from '../lib/copy'
 import { haversine, money } from '../lib/geo'
-import { Avatar, BannerCard, ErrorBox, Skeleton, Stars } from '../components/ui'
+import { Avatar, ErrorBox, Skeleton, Stars } from '../components/ui'
 import MapView from '../components/MapView'
+import BannerRail from '../components/BannerRail'
+import SearchBox from '../components/SearchBox'
+
+// A friendly hello that knows the time of day
+function greeting(lang, h = new Date().getHours()) {
+  const k = h >= 5 && h < 12 ? 0 : h >= 12 && h < 17 ? 1 : h >= 17 && h < 21 ? 2 : 3
+  const sw = lang === 'sw'
+  return {
+    hi: (sw ? ['Habari za asubuhi', 'Habari za mchana', 'Habari za jioni', 'Habari za usiku'] : ['Good morning', 'Good afternoon', 'Good evening', 'Hello'])[k],
+    icon: ['🌅', '☀️', '🌇', '🌙'][k],
+    line: (sw ? ['Umeamkaje? Tukufanyie nini leo?', 'Umeshakula? Tukuletee nini?', 'Pumzika, tutakufanyia shughuli zako.', 'Bado tuko. Unahitaji nini usiku huu?']
+      : ['Hope you slept well. What can we run for you today?', 'Had lunch yet? Tell us what you need.', 'Put your feet up, we’ll do the running.', 'Working late? We can still help.'])[k],
+  }
+}
 
 function ShopRail({ items, ranked }) {
   const { cat: catOf, catName } = useStore()
@@ -92,7 +106,7 @@ function Banners({ items, cls }) {
   const seen = useRef(new Set())
   useEffect(() => { items.forEach((b) => { if (!seen.current.has(b.id)) { seen.current.add(b.id); api.post(`/banners/${b.id}/impression`).catch(() => {}) } }) }, [items])
   if (!items.length) return null
-  return <div className={'hscroll banners ' + cls}>{items.map((b) => <BannerCard key={b.id} b={b} onClick={() => api.post(`/banners/${b.id}/click`).catch(() => {})} />)}</div>
+  return <BannerRail items={items} cls={cls} onClick={(b) => api.post(`/banners/${b.id}/click`).catch(() => {})} />
 }
 
 function Favs() {
@@ -108,7 +122,7 @@ function Favs() {
     <>
       <div className="section-h"><h2>★ My places</h2></div>
       <div className="hscroll">
-        {list.map((p) => <Link key={p.id} to={`/p/${p.id}`} className="favchip"><Avatar src={p.logoUrl} size={36} emoji="★" /><div><b>{p.businessName}</b><small>View & order →</small></div></Link>)}
+        {list.map((p, i) => <Link key={p.id} to={`/p/${p.id}`} className="favchip bubble" style={{ '--i': i }}><Avatar src={p.logoUrl} size={36} emoji="★" /><div><b>{p.businessName}</b><small>View & order →</small></div></Link>)}
       </div>
     </>
   )
@@ -119,6 +133,7 @@ export default function Home({ onPickLoc, askConsent }) {
   const { user, notifs } = useAuth()
   const nav = useNavigate()
   const [q, setQ] = useState('')
+  const greet = greeting(lang)
   const pos = { lat: here.lat, lng: here.lng }
   const cats = catalog.categories
   const banners = useApi('/banners', { placement: 'home' })
@@ -141,12 +156,9 @@ export default function Home({ onPickLoc, askConsent }) {
   return (
     <div className="page">
       <div className="hero">
-        <h1>{t('hello')}{user ? `, ${user.name.split(' ')[0]}` : ''} 👋</h1>
-        <p>{t('whatNeed')}</p>
-        <form onSubmit={(e) => { e.preventDefault(); nav(`/explore?q=${encodeURIComponent(q)}`) }} className="search" role="search">
-          <span aria-hidden="true">🔎</span>
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('search')} aria-label="Search" />
-        </form>
+        <h1 className="greet">{greet.hi}{user ? `, ${user.name.split(' ')[0]}` : ''} <span className="wave" aria-hidden="true">{greet.icon}</span></h1>
+        <p>{greet.line}</p>
+        <SearchBox value={q} onChange={setQ} onSubmit={(term) => nav(`/explore?q=${encodeURIComponent(term)}`)} />
       </div>
 
       {showNudge && (

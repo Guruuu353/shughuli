@@ -1,4 +1,5 @@
 import { one, exec } from '../db.js'
+import { addLiveMessage } from '../lib/liveChat.js'
 
 // Live rooms: live:{id}. Events (client -> server): live:join {id}, live:leave {id}, live:chat {id,text},
 // live:offer/live:answer/live:ice {id, to?, sdp|candidate} (WebRTC signalling relay; viewer -> host when `to` omitted).
@@ -50,10 +51,8 @@ export default ({ io, socket, user, rt }) => {
   socket.on('live:chat', async (p, ack) => {
     try {
       if (!user) return ack?.({ error: 'auth' })
-      const text = String(p?.text || '').trim().slice(0, 300)
-      if (!text || !rooms.has(p?.id)) return ack?.({ error: 'bad_request' })
-      const m = await one('insert into live_messages(live_id, user_id, name, text) values ($1,$2,$3,$4) returning id, user_id, name, text, at', [p.id, user.id, user.name, text])
-      rt.live(p.id, 'live:message', m)
+      if (!rooms.has(p?.id)) return ack?.({ error: 'bad_request' })
+      if (!(await addLiveMessage(p.id, user, p))) return ack?.({ error: 'bad_request' })
       ack?.({ ok: true })
     } catch { ack?.({ error: 'server' }) }
   })

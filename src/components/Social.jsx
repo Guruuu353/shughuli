@@ -6,9 +6,11 @@ import { useStore } from '../lib/store'
 import { api } from '../api/client'
 import { ago } from '../lib/geo'
 import { Avatar, Sheet, Skeleton } from './ui'
+import ChatExtras from './ChatExtras'
+import { PersonCard } from './Person'
 
 export const EMOJI = ['❤️', '🔥', '👏', '😂', '😍', '🎉', '💯', '🙏']
-export const STICKERS = ['🔥🔥🔥', '😍😍', '👏👏👏', '🤝', '🎉🥳', '🛵💨', '😋🍗', '🛍️✨', '💪🏾', '🥇', '🙌🏾', '😂🤣']
+export const mediaSrc = (u) => u // uploads are full addresses, bundled GIFs are served with the app
 export const isSticker = (t) => /^(\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200d|\ufe0f|\s){1,12}$/u.test(t || '')
 
 export function useHearts() {
@@ -30,20 +32,20 @@ export function CommentSheet({ post, onClose, onCount }) {
   const [items, setItems] = useState(null)
   const [text, setText] = useState('')
   const [reply, setReply] = useState(null)
-  const [stickers, setStickers] = useState(false)
+  const [who, setWho] = useState(null)
   const [open, setOpen] = useState({})
   const [err, setErr] = useState('')
   const input = useRef(null)
   useEffect(() => { api.get(`/posts/${post.id}/comments`, { limit: 100 }).then((r) => setItems(r.items)).catch((e) => setErr(e.message)) }, [post.id])
   const need = () => nav('/login?next=/feed')
-  const send = async (value) => {
+  const send = async (value, mediaUrl) => {
     if (!user) return need()
-    const body = value.trim(); if (!body) return
+    const body = value.trim(); if (!body && !mediaUrl) return
     try {
-      const c = await api.post(`/posts/${post.id}/comments`, { text: body, ...(reply ? { parentId: reply.id } : {}) })
+      const c = await api.post(`/posts/${post.id}/comments`, { text: body, ...(mediaUrl ? { mediaUrl } : {}), ...(reply ? { parentId: reply.id } : {}) })
       setItems((x) => [...(x || []), { likesCount: 0, liked: false, ...c }])
       if (c.parentId) setOpen((o) => ({ ...o, [c.parentId]: true }))
-      setText(''); setReply(null); setStickers(false); onCount(1)
+      if (!mediaUrl) setText(''); setReply(null); onCount(1)
     } catch (e) { toast(e.message, 'err') }
   }
   const like = async (c) => {
@@ -61,13 +63,15 @@ export function CommentSheet({ post, onClose, onCount }) {
     <div className={'cm' + (small ? ' reply' : '')}>
       <Avatar src={c.author.avatarUrl} emoji="🙂" size={small ? 28 : 36} />
       <div className="grow">
-        <b className="small">{c.author.name}</b>
-        <div className={isSticker(c.text) ? 'sticker' : ''}>{c.text}</div>
+        <button type="button" className="namebtn small" onClick={() => setWho(c.author.id)}>{c.author.name}</button>
+        {c.text && <div className={isSticker(c.text) ? 'sticker' : ''}>{c.text}</div>}
+        {c.mediaUrl && <img className="chat-media" src={mediaSrc(c.mediaUrl)} alt="Shared picture" loading="lazy" />}
         <div className="cm-act"><span>{ago(c.createdAt)}</span><button type="button" onClick={() => { setReply(c); input.current?.focus() }}>Reply</button><button type="button" onClick={() => report(c)} aria-label="Report comment">⚑</button></div>
       </div>
       <button type="button" className={'cm-like' + (c.liked ? ' on' : '')} onClick={() => like(c)} aria-label="Like comment" aria-pressed={!!c.liked}>{c.liked ? '❤️' : '🤍'}<small>{c.likesCount || ''}</small></button>
     </div>
   )
+  if (who) return <PersonCard id={who} onClose={() => setWho(null)} />
   return (
     <Sheet title={`Comments${items ? ` · ${items.length}` : ''}`} onClose={onClose}>
       <div className="cm-list">
@@ -82,11 +86,9 @@ export function CommentSheet({ post, onClose, onCount }) {
           </div>
         ))}
       </div>
-      <div className="emojibar">{EMOJI.map((e) => <button type="button" key={e} onClick={() => setText((t) => t + e)} aria-label={`Add ${e}`}>{e}</button>)}</div>
-      {stickers && <div className="stickers">{STICKERS.map((s) => <button type="button" key={s} onClick={() => send(s)}>{s}</button>)}</div>}
+      <ChatExtras onEmoji={(e) => setText((t) => t + e)} onSend={(m) => send(m.text || '', m.mediaUrl)} onError={(m) => toast(m, 'err')} />
       {reply && <div className="small pill-note">Replying to <b>{reply.author.name}</b> <button type="button" className="x" onClick={() => setReply(null)} aria-label="Cancel reply">✕</button></div>}
       <form className="row gap8" onSubmit={(e) => { e.preventDefault(); send(text) }}>
-        <button type="button" className="themebtn" onClick={() => setStickers(!stickers)} aria-label="Stickers" aria-pressed={stickers}>🧩</button>
         <input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder={user ? (reply ? `Reply to ${reply.author.name}…` : 'Add a comment…') : 'Sign in to comment'} maxLength={500} aria-label="Comment" />
         <button className="btn sm" disabled={!text.trim()}>Send</button>
       </form>

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 
 const reduced = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
+const pinSize = (z) => (z <= 11 ? 22 : z <= 12 ? 26 : z <= 13 ? 30 : 36)
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
 
 /**
@@ -12,7 +13,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
  *  Markers keep their identity (by id) and glide between positions; routes draw in.
  */
 export default function MapView({ markers = [], routes = [], line = null, height = 260, center, zoom = 13, onPick, fitKey = 'x', rounded = true,
-  expandable = true, cluster = false, clusterBelow = 14, labelFrom = 15, pin = null, onPinMove, onMapClick, overlay = null, legend = null, fitPad = 36 }) {
+  expandable = true, cluster = false, labelFrom = 15, pin = null, onPinMove, onMapClick, overlay = null, legend = null, fitPad = 36 }) {
   const el = useRef(null)
   const map = useRef(null)
   const mks = useRef(new Map())
@@ -50,32 +51,36 @@ export default function MapView({ markers = [], routes = [], line = null, height
     const m = map.current
     if (!m) return
     let list = markers.map((x, i) => ({ ...x, id: x.id ?? `${x.emoji || ''}${x.lat.toFixed(5)},${x.lng.toFixed(5)}#${i}` }))
-    if (cluster && z < clusterBelow) {
-      const cells = new Map(), keep = []
-      for (const x of list) {
-        if (x.cluster === false) { keep.push(x); continue }
+    // Every place stays visible. Zoomed out, pins get smaller and ones that would sit on top of each other fan out.
+    if (cluster) {
+      const size = pinSize(z)
+      const taken = []
+      list = list.map((x) => {
+        if (x.cluster === false) return x
         const p = m.project([x.lat, x.lng], z)
-        const k = `${Math.floor(p.x / 64)}:${Math.floor(p.y / 64)}`
-        ;(cells.get(k) || cells.set(k, []).get(k)).push(x)
-      }
-      for (const [k, arr] of cells) {
-        if (arr.length === 1) keep.push(arr[0])
-        else keep.push({ id: 'c:' + k, lat: arr.reduce((s, a) => s + a.lat, 0) / arr.length, lng: arr.reduce((s, a) => s + a.lng, 0) / arr.length, emoji: String(arr.length), cls: 'cluster', cluster: false, isCluster: true, label: '' })
-      }
-      list = keep
+        const free = (q) => !taken.some((t) => Math.hypot(t.x - q.x, t.y - q.y) < size * 0.82)
+        let spot = p
+        for (let i = 1; !free(spot) && i < 60; i++) { // walk outwards on a spiral
+          const r = size * 0.45 * Math.sqrt(i), a = i * 2.4
+          spot = L.point(p.x + r * Math.cos(a), p.y + r * Math.sin(a))
+        }
+        taken.push(spot)
+        const ll = spot === p ? { lat: x.lat, lng: x.lng } : m.unproject(spot, z)
+        return { ...x, lat: ll.lat, lng: ll.lng, smooth: false }
+      })
     }
     const seen = new Set()
     for (const x of list) {
       seen.add(x.id)
       const sig = [x.emoji, x.label, x.cls].join('|')
-      const html = `<span class="pin-b ${esc(x.cls || '')}">${esc(x.emoji || '📍')}</span>${x.label && !x.isCluster ? `<span class="pin-l">${esc(x.label)}</span>` : ''}`
+      const html = `<span class="pin-b ${esc(x.cls || '')}">${esc(x.emoji || '📍')}</span>${x.label ? `<span class="pin-l">${esc(x.label)}</span>` : ''}`
       let rec = mks.current.get(x.id)
       if (!rec) {
         const marker = L.marker([x.lat, x.lng], { icon: L.divIcon({ className: 'pin', html, iconSize: [36, 36], iconAnchor: [18, 18] }), keyboard: true, title: x.label || '' }).addTo(m)
-        marker.on('click', () => { const cur = rec.data; if (cur.isCluster) m.setView([cur.lat, cur.lng], Math.min(18, m.getZoom() + 2)); else cb.current.onPick?.(cur) })
+        marker.on('click', () => cb.current.onPick?.(rec.data))
         rec = { marker, sig, data: x, pos: { lat: x.lat, lng: x.lng }, raf: 0 }
         mks.current.set(x.id, rec)
-        if (x.label && !x.isCluster) marker.bindTooltip(x.label, { direction: 'top', offset: [0, -14] })
+        if (x.label) marker.bindTooltip(x.label, { direction: 'top', offset: [0, -14] })
       } else {
         rec.data = x
         if (rec.sig !== sig) { rec.marker.setIcon(L.divIcon({ className: 'pin', html, iconSize: [36, 36], iconAnchor: [18, 18] })); rec.sig = sig }
@@ -96,7 +101,7 @@ export default function MapView({ markers = [], routes = [], line = null, height
       }
     }
     for (const [id, rec] of mks.current) if (!seen.has(id)) { cancelAnimationFrame(rec.raf); rec.marker.remove(); mks.current.delete(id) }
-  }, [markers, z, cluster, clusterBelow])
+  }, [markers, z, cluster])
 
   // ---- routes ----
   useEffect(() => {
@@ -157,7 +162,7 @@ export default function MapView({ markers = [], routes = [], line = null, height
   }, [fitKey])
 
   return (
-    <div className={'mapwrap ' + (full ? 'full ' : '') + (z >= labelFrom ? 'labels-on' : '')} style={full ? undefined : { height }}>
+    <div className={'mapwrap ' + (full ? 'full ' : '') + (z >= labelFrom ? 'labels-on' : '') + (cluster ? ' pins-' + pinSize(z) : '')} style={full ? undefined : { height }}>
       <div ref={el} className="map" style={{ height: '100%', borderRadius: rounded && !full ? 16 : 0 }} />
       {expandable && <button type="button" className="map-btn" onClick={() => setFull(!full)} aria-label={full ? 'Close full screen map' : 'Open full screen map'} title={full ? 'Close' : 'Full screen'}>{full ? '✕' : '⛶'}</button>}
       {overlay && <div className="map-overlay">{overlay}</div>}

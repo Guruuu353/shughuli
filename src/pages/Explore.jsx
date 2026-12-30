@@ -6,12 +6,14 @@ import { api } from '../api/client'
 import { useDebounced } from '../lib/hooks'
 import { useAuth } from '../auth/AuthProvider'
 import { money } from '../lib/geo'
-import { Avatar, BannerCard, Empty, ErrorBox, ProviderCard, Skeleton } from '../components/ui'
+import { Avatar, Empty, ErrorBox, ProviderCard, Skeleton } from '../components/ui'
 import MapPanel from '../components/MapPanel'
 import Marquee from '../components/Marquee'
 import { useMyOrders } from '../lib/useOrders'
 import { useRoute } from '../lib/route'
-import { suggest, PLACE_ERRAND } from '../lib/suggest'
+import { PLACE_ERRAND } from '../lib/suggest'
+import SearchBox from '../components/SearchBox'
+import BannerRail from '../components/BannerRail'
 
 export default function Explore({ askConsent }) {
   const { t, here, catalog, catName, cat: catOf, gps, locate, toast } = useStore()
@@ -32,10 +34,8 @@ export default function Explore({ askConsent }) {
   const list = useApi('/providers', { cat, area: areaF, q: dq, sort, limit: 50, lat: here.lat, lng: here.lng }, { deps: [here.lat, here.lng] })
   const search = useApi('/search', { q: dq }, { skip: dq.length < 2, deps: [dq] })
   const banners = useApi('/banners', { placement: 'explore', cat })
-  const places = useApi('/places/search', { q: dq, providers: '0', limit: 6 }, { skip: dq.length < 2, deps: [dq] })
   const fuel = useApi('/places/search', { kind: 'fuel', providers: '0', limit: 60 })
   const food = useApi('/places/search', { kind: 'food', providers: '0', limit: 60 })
-  const ideas = useMemo(() => suggest(q, catalog.categories), [q, catalog.categories])
   const placeLayer = (key, label, emoji, data) => ({ key, label, emoji, markers: (data?.items || []).filter((p) => p.lat != null).map((p) => ({ id: p.id, lat: p.lat, lng: p.lng, emoji, label: p.name, info: { title: p.name, sub: p.areaName, lines: p.approximate ? ['Pin is approximate'] : [], to: `/order/${PLACE_ERRAND[key]}?place=${p.id}`, toLabel: 'Send a rider here' } })) })
   const current = catOf(cat)
   const rows = useMemo(() => (list.data || []).filter((p) => (!verified || p.verified) && (!openOnly || p.acceptingOrders)), [list.data, verified, openOnly])
@@ -61,14 +61,7 @@ export default function Explore({ askConsent }) {
   return (
     <div className="page">
       <h1 className="h1">{current ? `${current.emoji} ${catName(current)}` : t('explore')}</h1>
-      <div className="search"><span aria-hidden="true">🔎</span><input value={q} onChange={(e) => { setQ(e.target.value); upd('q', e.target.value) }} placeholder={t('search')} aria-label="Search" /></div>
-
-      {(ideas.length > 0 || (places.data?.items || []).length > 0) && (
-        <div className="suggests" aria-label="Suggestions">
-          {ideas.map((c) => <Link key={c.id} className="suggest" to={`/order/${c.id}`}><span>{c.emoji}</span><span className="grow"><b>{catName(c)}</b><small>Book this errand</small></span><span aria-hidden>›</span></Link>)}
-          {dq.length >= 2 && (places.data?.items || []).filter((p) => p.source === 'place').slice(0, 4).map((p) => <Link key={p.id} className="suggest" to={`/order/${PLACE_ERRAND[p.kind] || 'anything'}?place=${p.id}`}><span>📍</span><span className="grow"><b>{p.name}</b><small>{p.areaName || p.kind} · send a rider</small></span><span aria-hidden>›</span></Link>)}
-        </div>
-      )}
+      <SearchBox value={q} onChange={(v) => { setQ(v); upd('q', v) }} />
 
       <Marquee label="Services">
         <button className={'chip ' + (!cat ? 'on' : '')} onClick={() => upd('cat', '')}>All</button>
@@ -120,7 +113,7 @@ export default function Explore({ askConsent }) {
       )}
       {view === 'map' && <MapPanel height={380} center={here} fitKey={cat + dq + sort + pins.length + (ao ? 'o' : '') + here.lat + ',' + here.lng} layers={layers} />}
       <div className="stack cols" style={{ marginTop: 12 }}>{rows.map((p) => <ProviderCard key={p.id} p={p} cat={cat} />)}</div>
-      {(banners.data?.items || [])[0] && <BannerCard b={banners.data.items[0]} onClick={(b) => api.post(`/banners/${b.id}/click`).catch(() => {})} />}
+      <BannerRail items={banners.data?.items || []} onClick={(b) => api.post(`/banners/${b.id}/click`).catch(() => {})} />
     </div>
   )
 }

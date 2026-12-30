@@ -5,6 +5,9 @@ import { getSocket } from '../api/socket'
 import { usePartner } from './ctx'
 import { errMsg, useToast } from './lib'
 import { TextIn } from './ui'
+import ChatExtras from '../components/ChatExtras'
+import { PersonCard } from '../components/Person'
+import { isSticker, useHearts } from '../components/Social'
 
 // Map getUserMedia failures to something a shop owner can act on.
 export function camError(e) {
@@ -45,6 +48,10 @@ export function LivePage() {
   const [micOn, setMicOn] = useState(true), [camOn, setCamOn] = useState(true)
   const [peers, setPeers] = useState(0)
   const [videoEl, setVideoEl] = useState(null)
+  const [who, setWho] = useState(null)
+  const [switching, setSwitching] = useState(false)
+  const lock = useRef(false)
+  const [hearts, pop] = useHearts()
   const streamRef = useRef(null), pcs = useRef(new Map()), pending = useRef(new Map()), sid = useRef(null)
 
   // The <video> is the same element in setup and live view; attach the stream whenever either side changes.
@@ -69,37 +76,75 @@ export function LivePage() {
   const closePeers = () => { pcs.current.forEach((pc) => { try { pc.close() } catch { /* */ } }); pcs.current.clear(); pending.current.clear(); setPeers(0) }
   useEffect(() => () => { releaseCamera(); closePeers(); if (sid.current) getSocket().emit('live:leave', { id: sid.current }) }, []) // eslint-disable-line
 
-  // Open the camera. Tries the chosen device (or facing mode), then relaxes constraints; falls back to video-only if no mic.
-  const startCamera = async (opts = {}) => {
-    setErr(null)
-    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) { setErr(camError()); return null }
-    const cId = opts.camId ?? camId, mId = opts.micId ?? micId, fm = opts.facing ?? facing
-    const video = cId ? { deviceId: { exact: cId }, width: { ideal: 1280 }, height: { ideal: 720 } } : { facingMode: fm, width: { ideal: 1280 }, height: { ideal: 720 } }
-    const audio = mId ? { deviceId: { exact: mId }, echoCancellation: true, noiseSuppression: true } : { echoCancellation: true, noiseSuppression: true }
-    let s
-    try { s = await navigator.mediaDevices.getUserMedia({ video, audio }) }
-    catch (e) {
-      try {
-        if (e.name === 'OverconstrainedError') s = await navigator.mediaDevices.getUserMedia({ video: true, audio: true })
-        else if (e.name === 'NotFoundError') { s = await navigator.mediaDevices.getUserMedia({ video }); toast('No microphone found: streaming without sound', 'err') }
-        else throw e
-      } catch (e2) { setErr(camError(e2)); return null }
+  const SIZE = { width: { ideal: 1280 }, height: { ideal: 720 } }
+  const audioOpts = (mId) => ({ ...(mId ? { deviceId: { exact: mId } } : {}), echoCancellation: true, noiseSuppression: true })
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  // Phones take a moment to let go of a camera, so a "busy" answer is tried again before giving up.
+  const media = async (c) => {
+    for (let i = 0; ; i++) {
+      try { return await navigator.mediaDevices.getUserMedia(c) } catch (e) {
+        if (i >= 2 || !['NotReadableError', 'TrackStartError', 'AbortError'].includes(e.name)) throw e
+        await wait(400 * (i + 1))
+      }
     }
-    const old = streamRef.current
+  }
+  const show = (s) => {
     streamRef.current = s
     s.getAudioTracks().forEach((t) => { t.enabled = micOn }); s.getVideoTracks().forEach((t) => { t.enabled = camOn })
     setStream(s)
-    old?.getTracks().forEach((t) => t.stop())
-    // swap the new tracks into connected viewers without renegotiating
+    // hand the new tracks to people already watching, without reconnecting them
     pcs.current.forEach((pc) => pc.getSenders().forEach((snd) => { const nt = s.getTracks().find((t) => t.kind === snd.track?.kind); if (nt) snd.replaceTrack(nt).catch(() => {}) }))
     const vt = s.getVideoTracks()[0]?.getSettings?.()
-    if (vt?.deviceId && !cId) setCamId(vt.deviceId)
+    if (vt?.deviceId) setCamId(vt.deviceId)
+    if (vt?.facingMode) setFacing(vt.facingMode)
     refreshDevices()
+  }
+
+  // Open camera and microphone. Anything already open is released first: most phones allow one camera at a time.
+  const startCamera = async () => {
+    setErr(null)
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) { setErr(camError()); return null }
+    streamRef.current?.getTracks().forEach((t) => t.stop())
+    const video = camId ? { deviceId: { ideal: camId }, ...SIZE } : { facingMode: facing, ...SIZE }
+    let s
+    try { s = await media({ video, audio: audioOpts(micId) }) }
+    catch (e) {
+      try {
+        if (e.name === 'OverconstrainedError') s = await media({ video: true, audio: true })
+        else if (e.name === 'NotFoundError') { s = await media({ video }); toast('No microphone found: streaming without sound', 'err') }
+        else throw e
+      } catch (e2) { releaseCamera(); setErr(camError(e2)); return null }
+    }
+    show(s)
     return s
   }
-  const pickCam = (id) => { setCamId(id); startCamera({ camId: id }) }
-  const pickMic = (id) => { setMicId(id); startCamera({ micId: id }) }
-  const flip = () => { const f = facing === 'user' ? 'environment' : 'user'; setFacing(f); setCamId(''); startCamera({ facing: f, camId: '' }) }
+
+  // Change only the camera: close the old one, open the new one, and go back to the old one if that fails.
+  const switchCamera = async (want) => {
+    const cur = streamRef.current
+    if (!cur) return startCamera()
+    if (lock.current) return
+    lock.current = true; setSwitching(true); setErr(null)
+    const old = cur.getVideoTracks()[0]
+    const back = old?.getSettings?.().deviceId
+    old?.stop()
+    try {
+      let got
+      try { got = await media({ video: { ...want, ...SIZE } }) }
+      catch (e) {
+        got = await media({ video: back ? { deviceId: { ideal: back }, ...SIZE } : true })
+        toast('That camera would not open, kept the previous one', 'err')
+      }
+      show(new MediaStream([...got.getVideoTracks(), ...cur.getAudioTracks()]))
+    } catch (e) { setErr(camError(e)) } finally { lock.current = false; setSwitching(false) }
+  }
+  const pickCam = (id) => { setCamId(id); switchCamera({ deviceId: { exact: id } }) }
+  const pickMic = async (id) => {
+    setMicId(id)
+    const cur = streamRef.current; if (!cur) return
+    try { const got = await media({ audio: audioOpts(id) }); cur.getAudioTracks().forEach((t) => t.stop()); show(new MediaStream([...cur.getVideoTracks(), ...got.getAudioTracks()])) } catch (e) { toast(camError(e).msg, 'err') }
+  }
+  const flip = () => { const f = facing === 'user' ? 'environment' : 'user'; setFacing(f); switchCamera({ facingMode: { exact: f } }) }
   const toggleMic = () => { const v = !micOn; setMicOn(v); streamRef.current?.getAudioTracks().forEach((t) => { t.enabled = v }) }
   const toggleCam = () => { const v = !camOn; setCamOn(v); streamRef.current?.getVideoTracks().forEach((t) => { t.enabled = v }) }
 
@@ -152,6 +197,8 @@ export function LivePage() {
   })
   useSocketEvent('live:viewers', (p) => { if (p.id === sid.current) setViewers(p.count) })
   useSocketEvent('live:message', (m) => setMsgs((l) => (l.some((x) => x.id === m.id) ? l : [...l, m].slice(-80))))
+  useSocketEvent('live:message-removed', (p) => setMsgs((l) => l.filter((m) => m.id !== p.messageId)))
+  useSocketEvent('live:reaction', (p) => { if (p.id === sid.current) pop(p.emoji) })
   useSocketEvent('live:ended', (p) => { if (p.id === sid.current) { closePeers(); releaseCamera(); sid.current = null; setSession(null) } })
   // After a network drop the socket reconnects with a new id: rejoin as host so viewers can re-offer.
   useEffect(() => {
@@ -162,7 +209,9 @@ export function LivePage() {
     return () => sock.off('connect', again)
   }, [session])
 
-  const send = () => { if (!text.trim()) return; getSocket().emit('live:chat', { id: session.id, text: text.trim() }, (a) => a?.error && toast('Message not sent', 'err')); setText('') }
+  const post = (m) => getSocket().emit('live:chat', { id: session.id, ...m }, (a) => a?.error && toast('Message not sent', 'err'))
+  const send = () => { if (!text.trim()) return; post({ text: text.trim() }); setText('') }
+  const remove = (mid) => api.del(`/live/${session.id}/messages/${mid}`).catch((e) => toast(errMsg(e), 'err'))
   const chatEnd = useRef(); useEffect(() => { chatEnd.current?.scrollIntoView?.({ block: 'nearest' }) }, [msgs.length])
 
   const isCam = session ? session.transport === 'webrtc' : transport === 'webrtc'
@@ -177,7 +226,7 @@ export function LivePage() {
         {!stream ? <button className="btn sm" onClick={() => startCamera()}>📷 Start camera</button> : <>
           <button className="btn ghost sm" onClick={toggleMic}>{micOn ? '🎤 Mic on' : '🔇 Mic off'}</button>
           <button className="btn ghost sm" onClick={toggleCam}>{camOn ? '📹 Video on' : '🚫 Video off'}</button>
-          <button className="btn ghost sm" onClick={flip}>🔄 Front / back</button>
+          <button className="btn ghost sm" onClick={flip} disabled={switching}>{switching ? 'Switching…' : '🔄 Front / back'}</button>
           {!session && <button className="btn ghost sm" onClick={releaseCamera}>⏹ Stop camera</button>}</>}
       </div>
       {stream && (devs.cams.length > 1 || devs.mics.length > 1) && <div className="pt-two">
@@ -192,15 +241,24 @@ export function LivePage() {
       <div className="row between"><h1 className="h1"><span className="live-tag">● LIVE</span> {session.title}</h1><button className="btn red sm" onClick={() => end()}>End stream</button></div>
       <div className="pt-live">
         <div className="stack">
+          {hearts}
           {isCam ? preview : <div className="card"><b>Streaming via external link</b><p className="small muted break">{session.embedUrl}</p></div>}
           <div className="row gap10 between"><span className="pt-pill green">👁 {viewers} watching</span>{isCam && <span className="muted small" data-testid="peer-count">{peers} receiving video</span>}</div>
         </div>
         <div className="card pt-chat">
           <b>Live chat</b>
-          <div className="pt-chat-l">{msgs.length ? msgs.map((m) => <div key={m.id} className="small"><b>{m.name}:</b> {m.text}</div>) : <span className="muted small">No messages yet.</span>}<div ref={chatEnd} /></div>
+          <div className="pt-chat-l">{msgs.length ? msgs.map((m) => (
+            <div key={m.id} className="small chatrow">
+              <span className="grow"><button type="button" className="namebtn" onClick={() => setWho(m.userId)}>{m.name}:</button>{' '}{m.text && <span className={isSticker(m.text) ? 'sticker' : ''}>{m.text}</span>}
+                {m.mediaUrl && <img className="chat-media" src={m.mediaUrl} alt="Shared picture" />}</span>
+              <button type="button" className="chat-x" onClick={() => remove(m.id)} aria-label="Remove this message">✕</button>
+            </div>
+          )) : <span className="muted small">No messages yet.</span>}<div ref={chatEnd} /></div>
+          <ChatExtras onEmoji={(e) => setText((t) => t + e)} onSend={post} onError={(m) => toast(m, 'err')} />
           <div className="row gap8"><input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} placeholder="Say something…" aria-label="Chat message" /><button className="btn sm" onClick={send}>Send</button></div>
         </div>
       </div>
+      {who && <PersonCard id={who} onClose={() => setWho(null)} />}
     </div>
   )
   return (

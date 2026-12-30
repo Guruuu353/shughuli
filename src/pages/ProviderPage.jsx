@@ -8,6 +8,9 @@ import { haversine, money, ago, waLink } from '../lib/geo'
 import { useConfig } from '../auth/AuthProvider'
 import { Avatar, Empty, ErrorBox, Skeleton, Stars, shareLink, whatsappShare } from '../components/ui'
 import MapView from '../components/MapView'
+import Marquee from '../components/Marquee'
+import SmartImg from '../components/SmartImg'
+import { Reveal } from '../components/Reveal'
 
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
 const todayHours = (h) => { const d = h?.[DAYS[new Date().getDay()]]; return d ? (d.closed ? 'Closed today' : `${d.open}–${d.close}`) : null }
@@ -84,10 +87,18 @@ export default function ProviderPage() {
       {groups.length > 0 && (
         <>
           <div className="section-h"><h2>Items & prices</h2></div>
-          {groups.length > 1 && <div className="hscroll chips-row"><button className={'chip ' + (!group ? 'on' : '')} onClick={() => setGroup('')}>All</button>{groups.map((g) => <button key={g.group} className={'chip ' + (group === g.group ? 'on' : '')} onClick={() => setGroup(g.group)}>{g.group}</button>)}</div>}
+          {groups.length > 1 && <Marquee label="Item groups"><button className={'chip ' + (!group ? 'on' : '')} onClick={() => setGroup('')}>All</button>{groups.map((g) => <button key={g.group} className={'chip ' + (group === g.group ? 'on' : '')} onClick={() => setGroup(g.group)}>{g.group}</button>)}</Marquee>}
           {shown.map((g) => (
             <div key={g.group} className="menu-group"><div className="gh">{g.group}</div>
-              {g.items.map((i) => <div key={i.id} className="item">{i.media?.[0]?.url && <img src={i.media[0].url} alt="" loading="lazy" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 10, marginRight: 10 }} />}<div className="grow"><b>{i.name}</b>{i.description && <div className="small muted">{i.description}</div>}<div className="small muted">{i.unit}</div></div><b className="green">{i.price != null ? money(i.price) : 'ask'}</b></div>)}
+              {g.items.map((i, n) => (
+                <Reveal key={i.id} i={n}>
+                  <Link className="item shop-item" to={book(i.categoryId || p.categories?.[0] || 'shopping')}>
+                    {i.media?.[0]?.url && <SmartImg src={i.media[0].url} className="item-img" />}
+                    <div className="grow"><b>{i.name}</b>{i.description && <div className="small muted">{i.description}</div>}<div className="small muted">{i.unit}</div></div>
+                    <b className="green">{i.price != null ? money(i.price) : 'ask'}</b>
+                  </Link>
+                </Reveal>
+              ))}
             </div>
           ))}
         </>

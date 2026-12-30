@@ -13,6 +13,7 @@ import { attachUser } from './middleware/auth.js'
 import { errorHandler, AppError } from './lib/errors.js'
 import { initRealtime } from './realtime/index.js'
 import { startScheduler } from './lib/scheduler.js'
+import { backfillFiles, restoreFile } from './lib/files.js'
 
 export async function createServer() {
   if (config.autoMigrate) await migrate()
@@ -24,6 +25,7 @@ export async function createServer() {
   app.use(compression())
   app.use(express.json({ limit: '1mb' }))
   app.use('/uploads', express.static(config.uploadDir, { maxAge: '30d', immutable: true }))
+  app.get('/uploads/:name', restoreFile)
   app.use('/api', rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: true, legacyHeaders: false }))
   app.use('/api', attachUser)
 
@@ -43,6 +45,7 @@ export async function createServer() {
   const server = http.createServer(app)
   await initRealtime(server)
   startScheduler()
+  backfillFiles().catch((e) => console.warn('[files]', e.message))
   return { app, server, mounted }
 }
 
